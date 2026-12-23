@@ -285,8 +285,10 @@ func tick()->void:
 		economy_cycle(id)
 		society_cycle(id)
 		recount(id)
-		if month%3==0 and realms[id].food>realms[id].population*0.8 and realms[id].wood>=4 and realms[id].stability>30:expand(id)
-		if month%(3 if realms[id].policy=="Infraestrutura" else 6)==0:develop_cities(id)
+		var r:Dictionary=realms[id]
+		var territorial:bool=r.policy==R.TERRITORIAL_PRIORITY
+		if month%(1 if territorial else 3)==0 and r.food>r.population*0.8 and r.wood>=4 and r.stability>30:expand(id)
+		if month%(3 if r.policy in ["Infraestrutura",R.TERRITORIAL_PRIORITY] else 6)==0:develop_cities(id)
 	diplomacy_cycle()
 	war_cycle()
 	for id in realms.keys():
@@ -514,20 +516,28 @@ func develop_cities(id:int)->void:
 				b[p[0]]+=1
 				add_event("Construção",c.name+" concluiu "+str(p[0]),"Demanda da população, recursos disponíveis e planejamento de "+r.name+".",[id])
 				break
-	if r.people.size()>=maxi(30,r.cities.size()*32) and r.tiles.size()>=r.cities.size()*7 and r.wood>=24 and r.food>=r.population*1.4:
+	var territorial:bool=r.policy==R.TERRITORIAL_PRIORITY
+	var min_population:=maxi(24,r.cities.size()*24) if territorial else maxi(30,r.cities.size()*32)
+	if r.people.size()>=min_population and r.tiles.size()>=r.cities.size()*7 and r.wood>=24 and r.food>=r.population*1.4:
 		var candidates:Array=[]
 		for i in r.tiles:
 			var distance:=1000.0
 			for cid in r.cities:distance=minf(distance,pos(i).distance_to(pos(cities[cid].tile)))
 			if distance>=3.0 and terrain[i]==1:candidates.append(i)
-		if not candidates.is_empty():
+		# Found a colony only when a source settlement has eligible adult colonists.
+		var origin_city:int=0
+		for existing in r.cities:
+			if cities[existing].people.size()<8:continue
+			var eligible:=false
+			for pid in cities[existing].people:
+				var person:Dictionary=people[pid]
+				if person.age>=18*12 and person.army==0 and pid!=r.leader:eligible=true;break
+			if eligible and (origin_city==0 or cities[existing].people.size()>cities[origin_city].people.size()):origin_city=existing
+		if not candidates.is_empty() and origin_city>0:
 			var i:int=candidates[rng.randi_range(0,candidates.size()-1)]
 			var city:=add_city(id,i,"%s %s"%[r.name,["do Norte","do Sul","Nova","do Vale","do Monte"][r.cities.size()%5]])
 			r.wood-=24
 			var moved:=0
-			var origin_city:int=r.cities[0]
-			for existing in r.cities:
-				if existing!=city and cities[existing].people.size()>cities[origin_city].people.size():origin_city=existing
 			var ordered:Array=cities[origin_city].people.duplicate()
 			ordered.sort_custom(func(a,b):return people[a].mood<people[b].mood)
 			for pid in ordered:
@@ -543,24 +553,30 @@ func develop_cities(id:int)->void:
 						move_person(child,id,city);moved+=1
 			cities[city].buildings["Moradias"]=maxi(2,ceili(moved/4.0))
 			cities[city].buildings["Campos"]=maxi(1,ceili(moved/8.0))
-			add_event("Colonização",cities[city].name+" surgiu","A população cresceu e %d habitantes migraram para um novo assentamento."%moved,[id])
+			add_event("Colonização",cities[city].name+" surgiu",("Prioridade Domínio territorial: " if territorial else "")+"%d habitantes migraram para um novo assentamento."%moved,[id])
 	recount(id)
 
-func expand(id:int)->bool:
-	if not realms.has(id):return false
+func free_frontier(id:int)->Array:
+	if not realms.has(id):return []
 	var r:Dictionary=realms[id]
 	var frontier:Array=[]
 	for i in r.tiles:
 		for j in adjacent(i):
 			if owners[j]==0 and habitable(j) and not frontier.has(j):frontier.append(j)
+	return frontier
+
+func expand(id:int)->bool:
+	if not realms.has(id):return false
+	var r:Dictionary=realms[id]
+	var frontier:=free_frontier(id)
 	if frontier.is_empty():return false
 	var preferred:=frontier.filter(func(i):return terrain[i]==1)
 	var available:=preferred if not preferred.is_empty() else frontier
 	var idx:int=available[rng.randi_range(0,available.size()-1)]
 	claim(id,idx)
 	r.wood=maxf(0,r.wood-4)
-	if month%6==0 or r.tiles.size()<10:
-		add_event("Expansão",r.name+" expandiu suas fronteiras","Alimento e estabilidade permitiram ocupar terra livre (%s)."%("planície" if terrain[idx]==1 else "floresta"),[id])
+	if r.policy==R.TERRITORIAL_PRIORITY or month%6==0 or r.tiles.size()<10:
+		add_event("Expansão",r.name+" expandiu suas fronteiras",("Prioridade Domínio territorial: " if r.policy==R.TERRITORIAL_PRIORITY else "")+"alimento, madeira e estabilidade permitiram ocupar terra livre (%s)."%("planície" if terrain[idx]==1 else "floresta"),[id])
 	return true
 
 func move_person(pid:int,new_realm:int,new_city:int)->void:
@@ -898,6 +914,7 @@ func politics_cycle(id:int)->void:
 		if r.food<r.population*1.35:desired="Alimentos"
 		elif at_war:desired="Defesa"
 		elif r.stability<50:desired="Assistência"
+		elif r.stance=="Expansionista" and r.food>r.population*2.0 and r.wood>=24 and r.stability>=55 and not free_frontier(id).is_empty():desired=R.TERRITORIAL_PRIORITY
 		elif r.wood>r.population*3:desired="Infraestrutura"
 		if desired!=r.policy:
 			r.policy=desired

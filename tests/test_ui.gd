@@ -52,7 +52,12 @@ func run()->void:
 	game.mode.pressed.emit()
 	await process_frame
 	check(game.sim.controlled_id==game.selected,"assumir governo")
+	var territorial_index:int=SocietyRules.BUDGETS.find(SocietyRules.TERRITORIAL_PRIORITY)
+	check(territorial_index>=0 and game.priority.get_item_text(territorial_index)==SocietyRules.TERRITORIAL_PRIORITY,"domínio territorial no seletor")
+	game.priority.select(territorial_index)
 	game.apply_policy.pressed.emit()
+	await process_frame
+	check(game.sim.realms[game.selected].policy==SocietyRules.TERRITORIAL_PRIORITY and SocietyRules.TERRITORIAL_PRIORITY in game.realm_info.text,"domínio territorial aplicado e exibido")
 	game.mode.pressed.emit()
 	check(game.sim.controlled_id==0,"voltar ao observador")
 	var r:Dictionary=game.sim.realms[game.selected]

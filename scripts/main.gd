@@ -414,6 +414,7 @@ func _build_ui()->void:
 	mode=_button(actions,"Assumir governo",toggle_mode,true);mode.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	edit_profile=_button(actions,"Editar reino",func():open_form(true));edit_profile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var p_row:=HBoxContainer.new();kingdom.add_child(p_row);_label(p_row,"Prioridade",12,C_MUTED);priority=_option(p_row,R.BUDGETS)
+	priority.tooltip_text="Domínio territorial: ocupa terra livre mensalmente se houver recursos e favorece novos assentamentos. Não declara guerras automaticamente."
 	var t_row:=HBoxContainer.new();kingdom.add_child(t_row);_label(t_row,"Tributo (%)",12,C_MUTED);tax=SpinBox.new();tax.min_value=0;tax.max_value=40;tax.value=10;tax.step=1;tax.size_flags_horizontal=Control.SIZE_EXPAND_FILL;t_row.add_child(tax)
 	apply_policy=_button(kingdom,"Aplicar política",func():sim.set_policy(selected,priority.get_item_text(priority.selected),tax.value/100.0);status.text="Política registrada.")
 	var individuals:=_tab("Pessoas")
@@ -662,7 +663,7 @@ func refresh()->void:
 	mode_label.text="OBSERVADOR" if not sim.realms.has(sim.controlled_id) else "GOVERNO"
 	mode_label.tooltip_text="Modo observador" if not sim.realms.has(sim.controlled_id) else "Governa "+str(sim.realms[sim.controlled_id].name)
 	mode_label.add_theme_color_override("font_color",C_GREEN if sim.controlled_id==0 else C_GOLD)
-	summary.text="v0.4  •  Espaço: pausar  •  Shift+clique: instalação"
+	summary.text="v0.4.1  •  Espaço: pausar  •  Shift+clique: instalação"
 	cancel_button.visible=map.founding
 	refresh_selectors()
 	var has:=sim.realms.has(selected)
@@ -689,6 +690,9 @@ func refresh()->void:
 		stability_label.text="—";legitimacy_label.text="—"
 	mode.disabled=not has and sim.controlled_id==0;mode.text="Voltar a observar" if sim.controlled_id!=0 else "Assumir governo"
 	edit_profile.disabled=not has
+	if has and not governance:
+		priority.select(maxi(0,R.BUDGETS.find(sim.realms[selected].policy)))
+		tax.value=sim.realms[selected].tax*100
 	apply_policy.disabled=not governance;priority.disabled=not governance;tax.editable=governance
 	revolt_button.disabled=not has or sim.controlled_id!=0
 	for b in dip_buttons:b.disabled=not has or target_select.item_count<1 or target_select.get_item_id(maxi(0,target_select.selected))==0 or (sim.controlled_id!=0 and not governance)
@@ -756,7 +760,7 @@ func _refresh_routine_label()->void:
 
 func realm_text(r:Dictionary)->String:
 	var trend_color:="#9bcaa5" if r.last_food>=0 else "#e6a58c"
-	return "[color=#dfc28a][b]GOVERNO E INSTITUIÇÕES[/b][/color]\nLíder: [b]%s[/b]\n%s  •  %s\nReligião: %s\n%s\n\n[color=#dfc28a][b]RECURSOS E INFRAESTRUTURA[/b][/color]\nCidades %d  ·  Moradias %d\nMadeira %.0f  ·  Pedra %.0f  ·  Ferramentas %.0f\nAlimentos [color=%s]%+.1f/mês[/color]  ·  Tributo %.0f%%\n\n[color=#dfc28a][b]O QUE ESTÁ ACONTECENDO?[/b][/color]\n%s"%[label_person(r.leader),safe(r.economy),safe(r.stance),safe(r.religion),safe(r.religious_policy),r.cities.size(),r.houses,r.wood,r.stone,r.tools,trend_color,r.last_food,r.tax*100,safe(r.last_reason)]
+	return "[color=#dfc28a][b]GOVERNO E INSTITUIÇÕES[/b][/color]\nLíder: [b]%s[/b]\n%s  •  %s\nReligião: %s\n%s\nPrioridade atual: [b]%s[/b]\n\n[color=#dfc28a][b]RECURSOS E INFRAESTRUTURA[/b][/color]\nCidades %d  ·  Moradias %d\nMadeira %.0f  ·  Pedra %.0f  ·  Ferramentas %.0f\nAlimentos [color=%s]%+.1f/mês[/color]  ·  Tributo %.0f%%\n\n[color=#dfc28a][b]O QUE ESTÁ ACONTECENDO?[/b][/color]\n%s"%[label_person(r.leader),safe(r.economy),safe(r.stance),safe(r.religion),safe(r.religious_policy),safe(r.policy),r.cities.size(),r.houses,r.wood,r.stone,r.tools,trend_color,r.last_food,r.tax*100,safe(r.last_reason)]
 func person_text(pid:int)->String:
 	if not sim.people.has(pid):return "Escolha uma pessoa da lista ou clique em um personagem ao aproximar o mapa."
 	var p:Dictionary=sim.people[pid]

@@ -1,6 +1,11 @@
-# Genesis — Mundos e Civilizações · v0.4
+# Genesis — Mundos e Civilizações · v0.4.1
 
 Sandbox original de história emergente para um jogador. Observe um mundo autônomo, crie civilizações ou assuma o governo temporariamente. A prioridade é a profundidade da simulação e a compreensão das consequências, com gráficos 2D simples e originais.
+
+## v0.4.1 — domínio territorial
+
+- Nova prioridade de governo **Domínio territorial**: permite a ocupação de uma região de terra livre por mês, em vez de a cada três meses, desde que haja alimento, madeira e estabilidade. O planejamento de novas cidades ocorre a cada três meses, com requisito populacional reduzido (24 habitantes por cidade, em vez de 32; primeira nova cidade a partir de 24). A expansão não toma territórios de outros reinos nem inicia guerras por si só. Governos autônomos expansionistas podem escolher essa prioridade em condições favoráveis e trocá-la em caso de crise.
+- No painel Reino, escolha **Assumir governo**, selecione **Domínio territorial** e clique em **Aplicar política**. A prioridade vigente é exibida no painel e as conquistas de terra livre são registradas na Crônica.
 
 ## O que mudou na v0.4 — povoados vivos
 

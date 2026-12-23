@@ -7,7 +7,8 @@ const NAMES := ["Ari","Lia","Tomás","Inês","Dário","Mila","Nuno","Eva","Rui",
 const CLAN_NAMES := ["Vale","Fonte","Pedra","Luar","Bosque","Rio","Monte","Sol","Campo","Mar","Aurora","Vento"]
 const BUILDINGS := ["Moradias","Campos","Serraria","Mina","Oficina","Mercado","Templo","Quartel","Muralhas"]
 const RELIGIOUS_POLICIES := ["Liberdade de culto","Religião oficial","Culto obrigatório"]
-const BUDGETS := ["Equilibrada","Alimentos","Infraestrutura","Defesa","Assistência"]
+const BUDGETS := ["Equilibrada","Alimentos","Infraestrutura","Defesa","Assistência","Domínio territorial"]
+const TERRITORIAL_PRIORITY := "Domínio territorial"
 const DIPLO := ["Neutro","Comércio","Aliança","Guerra","Trégua"]
 static func economy_model(model: String) -> Dictionary:
 	match model:

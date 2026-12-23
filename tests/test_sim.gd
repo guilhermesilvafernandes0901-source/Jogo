@@ -31,7 +31,51 @@ func verify(w:WorldSim)->void:
 		if id!=0:check(w.realms.has(id) and w.realms[id].tiles.has(i),"owned tile represented")
 	for pid in w.people:
 		if w.people[pid].alive:check(represented.has(pid),"all living people represented")
+func test_territorial_priority()->void:
+	# Compare identical worlds with sufficient resources, keeping government control active.
+	var worlds:Array=[]
+	for territorial in [false,true]:
+		var w=Sim.new();w.generate(211);w.terrain.fill(1)
+		var id:int=w.create_realm(Vector2i(36,23),{"name":"Colônia","population":24,"stance":"Defensiva"})
+		w.controlled_id=id
+		w.set_policy(id,SocietyRules.TERRITORIAL_PRIORITY if territorial else "Equilibrada",.1)
+		var initial:int=w.realms[id].tiles.size()
+		for i in range(6):
+			w.realms[id].food=500.0;w.realms[id].wood=500.0;w.realms[id].stone=500.0
+			w.tick()
+		var r:Dictionary=w.realms[id]
+		worlds.append({"tiles":r.tiles.size()-initial,"cities":r.cities.size()})
+		verify(w)
+		if territorial:
+			check(r.policy==SocietyRules.TERRITORIAL_PRIORITY,"territorial policy retained under control")
+			var logged:=false
+			for e in w.chronicle:
+				if e.category=="Expansão" and "Domínio territorial" in e.reason:logged=true
+			check(logged,"territorial expansion in chronicle")
+			for cid in r.cities:check(not w.cities[cid].people.is_empty(),"colonies have real residents")
+			# Existing game save schema preserves the selected priority.
+			check(w.save_to("user://genesis_territorial_test.dat")==OK,"territorial save")
+			var restored=Sim.new()
+			check(restored.load_from("user://genesis_territorial_test.dat")==OK and restored.realms[id].policy==SocietyRules.TERRITORIAL_PRIORITY,"territorial save roundtrip")
+			# No vacant habitable land: the priority cannot seize another kingdom.
+			for tile in w.free_frontier(id):w.terrain[tile]=3
+			check(not w.expand(id),"cannot expand without habitable frontier")
+		else:check(r.policy=="Equilibrada","normal policy retained")
+	check(worlds[0].tiles==2 and worlds[1].tiles==6,"territorial gains 3x more land with resources")
+	check(worlds[1].cities>worlds[0].cities,"territorial creates settlements earlier")
+	print("Domínio territorial (6 meses): equilibrada ",worlds[0],", domínio ",worlds[1])
+	# Peaceful autonomous expansionist government can choose the policy and abandon it during scarcity.
+	var auto=Sim.new();auto.generate(215);auto.terrain.fill(1)
+	var a:int=auto.create_realm(Vector2i(30,20),{"name":"A","population":16,"stance":"Expansionista"})
+	auto.realms[a].food=100.0;auto.realms[a].wood=40.0
+	auto.politics_cycle(a)
+	check(auto.realms[a].policy==SocietyRules.TERRITORIAL_PRIORITY,"autonomous expansionist selects territory")
+	auto.realms[a].food=0.0
+	auto.politics_cycle(a)
+	check(auto.realms[a].policy=="Alimentos","autonomous government responds to scarcity")
+
 func _initialize()->void:
+	test_territorial_priority()
 	var w=Sim.new()
 	w.generate(42);w.demo()
 	check(w.realms.size()==4,"four demonstration kingdoms")
