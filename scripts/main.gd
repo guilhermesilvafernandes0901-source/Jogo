@@ -1,6 +1,15 @@
 extends Control
 const SAVE_PATH:="user://genesis_world_v2.dat"
 const R=preload("res://scripts/society_rules.gd")
+const DISPLAY_FONT=preload("res://assets/fonts/GenesisDisplay.ttf")
+const C_BG:=Color("#152321")
+const C_PANEL:=Color("#202e2a")
+const C_SURFACE:=Color("#2b3933")
+const C_EDGE:=Color("#46554a")
+const C_TEXT:=Color("#eee8d8")
+const C_MUTED:=Color("#b8c4af")
+const C_GOLD:=Color("#dfc28a")
+const C_GREEN:=Color("#83bfa0")
 var sim:=WorldSim.new()
 var map:WorldMap
 var date:Label
@@ -42,6 +51,43 @@ var citizen_signature:int=0
 var city_signature:int=0
 var log_signature:int=0
 var refresh_pending:=false
+var world_stats:Dictionary={}
+var realm_stats:Dictionary={}
+var stability_bar:ProgressBar
+var legitimacy_bar:ProgressBar
+var stability_label:Label
+var legitimacy_label:Label
+var identity_title:Label
+var identity_subtitle:Label
+var identity_color:ColorRect
+var mode_label:Label
+var zoom_label:Button
+var hover_label:Label
+var cancel_button:Button
+var citizen_search:LineEdit
+var chronicle_body:RichTextLabel
+var chronicle_toggle:Button
+var event_links:Dictionary={}
+var layer_description:Label
+var speed_box:OptionButton
+var names_toggle:CheckButton
+var population_bar:HBoxContainer
+var map_toolbar:HBoxContainer
+var inspector_panel:PanelContainer
+var inspector_column:VBoxContainer
+var chronicle_panel:PanelContainer
+var focus_button:Button
+var map_focus:=false
+var person_portrait:TextureRect
+var person_heading:Label
+var person_subheading:Label
+var person_mood_bar:ProgressBar
+var person_mood_value:Label
+var person_loyalty_bar:ProgressBar
+var person_loyalty_value:Label
+var city_portrait:TextureRect
+var city_heading:Label
+var city_subheading:Label
 
 func _ready()->void:
 	_build_ui()
@@ -65,152 +111,387 @@ func _process(delta:float)->void:
 	else:map.fraction=1.0
 	if refresh_pending:refresh()
 
-func _style(bg:Color,border:Color,width:int=1,radius:int=6)->StyleBoxFlat:
+func _style(bg:Color,border:Color,width:int=1,radius:int=6,pad_x:int=9,pad_y:int=5)->StyleBoxFlat:
 	var s:=StyleBoxFlat.new()
 	s.bg_color=bg;s.set_border_width_all(width);s.border_color=border;s.set_corner_radius_all(radius)
-	s.content_margin_left=9;s.content_margin_right=9;s.content_margin_top=5;s.content_margin_bottom=5
+	s.content_margin_left=pad_x;s.content_margin_right=pad_x;s.content_margin_top=pad_y;s.content_margin_bottom=pad_y
 	return s
-func _button(parent:Container,label:String,action:Callable)->Button:
-	var b:=Button.new();b.text=label;b.custom_minimum_size.y=31;b.pressed.connect(action);parent.add_child(b);return b
-func _label(parent:Container,value:String,font_size:int=14)->Label:
-	var l:=Label.new();l.text=value;l.add_theme_font_size_override("font_size",font_size);parent.add_child(l);return l
+
+func _button(parent:Container,label:String,action:Callable,primary:bool=false)->Button:
+	var b:=Button.new()
+	b.text=label;b.custom_minimum_size.y=31;b.pressed.connect(action);b.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
+	if primary:
+		b.add_theme_stylebox_override("normal",_style(Color("#b5a06c"),Color("#d9c492"),1,5))
+		b.add_theme_stylebox_override("hover",_style(Color("#dac28a"),Color("#ebd5a5"),1,5))
+		b.add_theme_stylebox_override("pressed",_style(Color("#9d895a"),Color("#cbb47d"),1,5))
+		for state in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:b.add_theme_color_override(state,Color("#202a23"))
+	parent.add_child(b);return b
+
+func _label(parent:Container,value:String,font_size:int=14,color:Color=C_TEXT)->Label:
+	var l:=Label.new();l.text=value;l.add_theme_font_size_override("font_size",font_size)
+	l.add_theme_color_override("font_color",color)
+	parent.add_child(l);return l
+
+func _spacer(parent:Container)->Control:
+	var n:=Control.new()
+	n.size_flags_horizontal=Control.SIZE_EXPAND_FILL;parent.add_child(n)
+	return n
+
 func _option(parent:Container,values:Array)->OptionButton:
 	var o:=OptionButton.new()
 	for s in values:o.add_item(str(s))
 	o.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	o.custom_minimum_size.y=30
+	o.fit_to_longest_item=false
+	o.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	o.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
 	parent.add_child(o);return o
-func _rich(parent:Container,min_height:int=80)->RichTextLabel:
-	var t:=RichTextLabel.new();t.bbcode_enabled=true;t.scroll_active=true;t.selection_enabled=true;t.size_flags_vertical=Control.SIZE_EXPAND_FILL;t.custom_minimum_size.y=min_height
+
+func _rich(parent:Container,min_height:int=60)->RichTextLabel:
+	var t:=RichTextLabel.new();t.bbcode_enabled=true;t.scroll_active=true;t.selection_enabled=true
+	t.size_flags_vertical=Control.SIZE_EXPAND_FILL;t.custom_minimum_size.y=min_height
+	t.add_theme_constant_override("line_separation",4)
 	parent.add_child(t);return t
-func _panel(parent:Container)->VBoxContainer:
-	var p:=PanelContainer.new();p.add_theme_stylebox_override("panel",_style(Color("#19282e"),Color("#354b4b"),1,7))
+
+func _panel(parent:Container,pad:int=10)->VBoxContainer:
+	var p:=PanelContainer.new()
+	p.add_theme_stylebox_override("panel",_style(C_PANEL,C_EDGE,1,7,pad,pad))
+	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	p.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	parent.add_child(p)
-	var m:=MarginContainer.new()
-	for side in ["top","bottom","left","right"]:m.add_theme_constant_override("margin_"+side,9)
-	p.add_child(m)
-	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",6);m.add_child(v);return v
+	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);p.add_child(v);return v
+
 func _tab(name:String)->VBoxContainer:
-	var v:=VBoxContainer.new();v.name=name;v.add_theme_constant_override("separation",6)
+	var v:=VBoxContainer.new();v.name=name;v.add_theme_constant_override("separation",7)
 	tabs.add_child(v);return v
 
+func _metric(parent:Container,key:String,title:String,store_in:Dictionary,accent:Color=C_TEXT)->void:
+	var panel:=PanelContainer.new()
+	panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel",_style(Color("#293a32"),Color("#405346"),1,5,10,5))
+	parent.add_child(panel)
+	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",2);panel.add_child(v)
+	_label(v,title,11,C_MUTED)
+	var value:=_label(v,"—",21,accent)
+	value.add_theme_font_override("font",DISPLAY_FONT)
+	store_in[key]=value
+
+func _world_metric(parent:Container,key:String,title:String,accent:Color=C_TEXT)->void:
+	var panel:=PanelContainer.new()
+	panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel",_style(C_PANEL,C_EDGE,1,5,9,5))
+	parent.add_child(panel)
+	var row:=HBoxContainer.new();row.add_theme_constant_override("separation",7);panel.add_child(row)
+	var value:=_label(row,"—",20,accent);value.add_theme_font_override("font",DISPLAY_FONT)
+	world_stats[key]=value
+	_label(row,title,11,C_MUTED)
+
+func _meter(parent:Container,title:String,color:Color)->Array:
+	var column:=VBoxContainer.new();column.add_theme_constant_override("separation",3);parent.add_child(column)
+	var row:=HBoxContainer.new();column.add_child(row)
+	_label(row,title,12,C_MUTED);_spacer(row)
+	var value:=_label(row,"—",12,C_TEXT)
+	var p:=ProgressBar.new()
+	p.custom_minimum_size.y=8;p.show_percentage=false;p.max_value=100
+	p.add_theme_stylebox_override("background",_style(Color("#172822"),Color("#4c5d50"),1,3,0,0))
+	p.add_theme_stylebox_override("fill",_style(color,color,0,3,0,0))
+	column.add_child(p)
+	return [p,value]
+
+func _portrait(parent:Container)->Array:
+	var p:=PanelContainer.new()
+	p.add_theme_stylebox_override("panel",_style(Color("#1b2c25"),C_EDGE,1,5,5,5))
+	parent.add_child(p)
+	var row:=HBoxContainer.new();row.add_theme_constant_override("separation",7);p.add_child(row)
+	var texture:=TextureRect.new()
+	texture.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+	texture.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	texture.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	texture.custom_minimum_size=Vector2(48,48)
+	row.add_child(texture)
+	var names:=VBoxContainer.new();names.size_flags_horizontal=Control.SIZE_EXPAND_FILL;names.size_flags_vertical=Control.SIZE_SHRINK_CENTER;row.add_child(names)
+	var title:=_label(names,"—",16,C_TEXT);title.add_theme_font_override("font",DISPLAY_FONT);title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var subtitle:=_label(names,"",12,C_MUTED);subtitle.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	return [texture,title,subtitle]
+
+func _theme_game()->Theme:
+	var th:=Theme.new();th.default_font_size=14
+	th.set_color("font_color","Label",C_TEXT)
+	th.set_color("default_color","RichTextLabel",C_TEXT)
+	th.set_color("font_color","Button",C_TEXT)
+	th.set_color("font_hover_color","Button",Color.WHITE)
+	th.set_color("font_pressed_color","Button",C_GOLD)
+	th.set_color("font_focus_color","Button",C_TEXT)
+	th.set_color("font_disabled_color","Button",Color("#77867b"))
+	for kind in ["Button","OptionButton","CheckButton"]:
+		th.set_stylebox("normal",kind,_style(C_SURFACE,C_EDGE,1,5))
+		th.set_stylebox("hover",kind,_style(Color("#3b5145"),Color("#81937d"),1,5))
+		th.set_stylebox("pressed",kind,_style(Color("#344f40"),Color("#acba8e"),1,5))
+		th.set_stylebox("disabled",kind,_style(Color("#23332d"),Color("#3f4a40"),1,5))
+		var focus:=_style(Color.TRANSPARENT,C_GOLD,1,5,0,0)
+		th.set_stylebox("focus",kind,focus)
+		th.set_color("font_color",kind,C_TEXT)
+		th.set_color("font_hover_color",kind,Color.WHITE)
+		th.set_color("font_disabled_color",kind,Color("#87958b"))
+	th.set_stylebox("normal","LineEdit",_style(Color("#172923"),C_EDGE,1,5))
+	th.set_stylebox("focus","LineEdit",_style(Color("#172923"),C_GOLD,1,5))
+	th.set_stylebox("read_only","LineEdit",_style(Color("#22352c"),C_EDGE,1,5))
+	th.set_color("font_color","LineEdit",C_TEXT)
+	th.set_color("font_placeholder_color","LineEdit",Color("#91a397"))
+	th.set_stylebox("panel","PanelContainer",_style(C_PANEL,C_EDGE,1,6))
+	th.set_stylebox("panel","PopupMenu",_style(Color("#26382f"),Color("#718176"),1,6))
+	th.set_stylebox("hover","PopupMenu",_style(Color("#425a49"),Color("#425a49"),0,3))
+	th.set_color("font_color","PopupMenu",C_TEXT)
+	th.set_color("font_hover_color","PopupMenu",Color.WHITE)
+	th.set_constant("v_separation","PopupMenu",6)
+	th.set_stylebox("panel","TabContainer",_style(Color("#22322b"),C_EDGE,1,5,8,8))
+	th.set_stylebox("tab_selected","TabContainer",_style(Color("#334b3d"),Color("#879b77"),1,4,7,7))
+	th.set_stylebox("tab_unselected","TabContainer",_style(Color("#24352d"),C_EDGE,1,4,7,7))
+	th.set_stylebox("tab_hovered","TabContainer",_style(Color("#405749"),Color("#879b77"),1,4,7,7))
+	th.set_color("font_selected_color","TabContainer",C_GOLD)
+	th.set_color("font_unselected_color","TabContainer",C_MUTED)
+	th.set_color("font_hovered_color","TabContainer",C_TEXT)
+	th.set_font_size("font_size","TabContainer",12)
+	th.set_constant("side_margin","TabContainer",0)
+	th.set_stylebox("scroll","VScrollBar",_style(Color("#1b2c25"),Color("#314237"),1,3,0,0))
+	th.set_stylebox("grabber","VScrollBar",_style(Color("#6b876e"),Color("#6b876e"),0,3,0,0))
+	th.set_stylebox("grabber_highlight","VScrollBar",_style(Color("#90a58a"),Color("#90a58a"),0,3,0,0))
+	th.set_stylebox("grabber_pressed","VScrollBar",_style(C_GOLD,C_GOLD,0,3,0,0))
+	th.set_stylebox("panel","AcceptDialog",_style(C_PANEL,C_EDGE,1,7,12,12))
+	th.set_stylebox("embedded_border","Window",_style(C_PANEL,Color("#b19d70"),1,7,10,10))
+	th.set_color("title_color","Window",C_GOLD)
+	return th
+
+func _set_running(value:bool)->void:
+	running=value
+	run_button.text="Ⅱ Pausar" if running else "▶ Rodar"
+	status.text="Simulação em andamento" if running else "Simulação pausada"
+	if not running:map.fraction=1.0
+
+func _toggle_chronicle()->void:
+	event_log.visible=not event_log.visible
+	chronicle_toggle.text="Recolher" if event_log.visible else "Expandir"
+
+func _toggle_map_focus()->void:
+	map_focus=not map_focus
+	inspector_column.visible=not map_focus
+	chronicle_panel.visible=not map_focus
+	focus_button.text="Restaurar painéis" if map_focus else "Ampliar mapa"
+	map.queue_redraw()
+
 func _build_ui()->void:
-	var th:=Theme.new();th.default_font_size=13
-	th.set_color("font_color","Label",Color("#e6eade"))
-	th.set_color("default_color","RichTextLabel",Color("#e6eade"))
-	th.set_stylebox("normal","Button",_style(Color("#263d3e"),Color("#46615a")))
-	th.set_stylebox("hover","Button",_style(Color("#38544d"),Color("#83b498")))
-	th.set_stylebox("pressed","Button",_style(Color("#35766b"),Color("#abcebc")))
-	th.set_stylebox("disabled","Button",_style(Color("#222d31"),Color("#354248")))
-	th.set_color("font_color","Button",Color("#e6eade"));theme=th
-	var bg:=ColorRect.new();bg.color=Color("#101d25");bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);bg.mouse_filter=Control.MOUSE_FILTER_IGNORE;add_child(bg)
+	theme=_theme_game()
+	var bg:=ColorRect.new();bg.color=C_BG;bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);bg.mouse_filter=Control.MOUSE_FILTER_IGNORE;add_child(bg)
 	var root:=MarginContainer.new();root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side in ["top","bottom","left","right"]:root.add_theme_constant_override("margin_"+side,9)
+	for side in ["top","bottom","left","right"]:root.add_theme_constant_override("margin_"+side,10)
 	add_child(root)
-	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",7);root.add_child(v)
-	var header:=HBoxContainer.new();header.add_theme_constant_override("separation",7);v.add_child(header)
-	var brand:=_label(header,"GENESIS",22);brand.add_theme_color_override("font_color",Color("#d7bd83"))
-	_label(header,"Mundos & Civilizações",13)
-	var sp:=Control.new();sp.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(sp)
-	date=_label(header,"Ano 1 · Mês 01",16)
-	run_button=_button(header,"▶ Rodar",func():running=not running;run_button.text="Ⅱ Pausar" if running else "▶ Rodar";status.text="Simulação ativa" if running else "Simulação pausada")
-	_button(header,"+1 mês",func():sim.tick())
-	var speed_box:=_option(header,["1×","4×","12×","36×"])
-	speed_box.size_flags_horizontal=Control.SIZE_FILL
+	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);root.add_child(v)
+	# Global time controls share one quiet header.
+	var top:=PanelContainer.new();top.add_theme_stylebox_override("panel",_style(C_PANEL,C_EDGE,1,7,12,7));v.add_child(top)
+	var header:=HBoxContainer.new();header.add_theme_constant_override("separation",9);top.add_child(header)
+	var brand_box:=VBoxContainer.new();brand_box.add_theme_constant_override("separation",0);header.add_child(brand_box)
+	var brand:=_label(brand_box,"Genesis",27,C_GOLD);brand.add_theme_font_override("font",DISPLAY_FONT)
+	_label(brand_box,"Mundos & Civilizações",11,C_MUTED)
+	_spacer(header)
+	mode_label=_label(header,"OBSERVADOR",12,C_GREEN);mode_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;mode_label.custom_minimum_size.x=122
+	_spacer(header)
+	date=_label(header,"Ano 1 · Mês 01",17,C_GOLD)
+	date.add_theme_font_override("font",DISPLAY_FONT)
+	run_button=_button(header,"▶ Rodar",func():_set_running(not running),true)
+	run_button.tooltip_text="Rodar ou pausar • Espaço"
+	_button(header,"+1 mês",func():sim.tick()).tooltip_text="Avançar um mês sem alterar a velocidade"
+	speed_box=_option(header,["1×","4×","12×","36×"]);speed_box.size_flags_horizontal=Control.SIZE_FILL;speed_box.custom_minimum_size.x=66
+	speed_box.tooltip_text="Velocidade da simulação"
 	speed_box.item_selected.connect(func(i):speed=[1,4,12,36][i])
-	_button(header,"Salvar",func():status.text="Mundo salvo (versão 2)." if sim.save_to(SAVE_PATH)==OK else "Falha ao salvar.")
+	_button(header,"Salvar",func():status.text="Mundo salvo." if sim.save_to(SAVE_PATH)==OK else "Falha ao salvar.")
 	_button(header,"Carregar",func():
-		running=false;run_button.text="▶ Rodar"
+		_set_running(false)
 		var err:=sim.load_from(SAVE_PATH)
 		if err==OK:
 			selected=0;person_id=0;city_id=0;army_id=0;selector_signature=0;citizen_signature=0;city_signature=0;log_signature=0
+			map.selected=0;map.selected_person=0;map.reset_camera()
 			if not sim.realms.is_empty():select_realm(sim.realms.keys()[0])
-		status.text="Mundo carregado." if err==OK else "Não há salvamento v2 válido. O arquivo antigo não é sobrescrito."
+		status.text="Mundo carregado." if err==OK else "Não há salvamento compatível. O arquivo antigo não é sobrescrito."
 	)
-	var main:=HBoxContainer.new();main.size_flags_vertical=Control.SIZE_EXPAND_FILL;main.add_theme_constant_override("separation",8);v.add_child(main)
-	var left:=VBoxContainer.new();left.size_flags_horizontal=Control.SIZE_EXPAND_FILL;left.size_flags_vertical=Control.SIZE_EXPAND_FILL;main.add_child(left)
-	var row:=HBoxContainer.new();left.add_child(row)
-	_button(row,"+ Fundar reino",func():open_form(false))
-	_button(row,"Novo mundo",confirm_new_world)
-	_button(row,"Cancelar",func():map.founding=false;pending.clear();status.text="Fundação cancelada.")
-	_button(row,"Centralizar",func():map.zoom=1.0;map.offset=Vector2.ZERO;map.queue_redraw())
-	var layer:=_option(row,["Política","Terreno","Religião","Ideologia","Estabilidade"])
-	layer.item_selected.connect(func(i):map.layer=layer.get_item_text(i);map.queue_redraw())
-	var people_toggle:=CheckButton.new();people_toggle.text="Pessoas";people_toggle.button_pressed=true;row.add_child(people_toggle);people_toggle.toggled.connect(func(b):map.show_people=b;map.queue_redraw())
-	summary=_label(left,"",13)
-	map=WorldMap.new();map.sim=sim;map.size_flags_horizontal=Control.SIZE_EXPAND_FILL;map.size_flags_vertical=Control.SIZE_EXPAND_FILL;map.custom_minimum_size=Vector2(360,280)
+	var main:=HBoxContainer.new();main.size_flags_vertical=Control.SIZE_EXPAND_FILL;main.add_theme_constant_override("separation",10);v.add_child(main)
+	var left:=VBoxContainer.new();left.size_flags_horizontal=Control.SIZE_EXPAND_FILL;left.size_flags_vertical=Control.SIZE_EXPAND_FILL;left.add_theme_constant_override("separation",7);main.add_child(left)
+	var metrics:=HBoxContainer.new();metrics.add_theme_constant_override("separation",6);left.add_child(metrics)
+	_world_metric(metrics,"realms","REINOS",C_GOLD)
+	_world_metric(metrics,"cities","CIDADES")
+	_world_metric(metrics,"people","HABITANTES",C_GREEN)
+	_world_metric(metrics,"armies","EXÉRCITOS",Color("#e6b099"))
+	# Map toolbar, canvas and a context-sensitive navigation footer.
+	var map_panel:=_panel(left,7)
+	map_toolbar=HBoxContainer.new();map_toolbar.add_theme_constant_override("separation",5);map_panel.add_child(map_toolbar)
+	_button(map_toolbar,"+ Fundar reino",func():open_form(false),true)
+	_button(map_toolbar,"Novo mundo",confirm_new_world)
+	cancel_button=_button(map_toolbar,"Cancelar",func():map.founding=false;pending.clear();status.text="Fundação cancelada.";refresh_pending=true)
+	cancel_button.hide()
+	_spacer(map_toolbar)
+	var layer:=_option(map_toolbar,["Política","Terreno","Religião","Ideologia","Estabilidade"])
+	layer.custom_minimum_size.x=119;layer.size_flags_horizontal=Control.SIZE_SHRINK_END
+	layer.tooltip_text="Camada de informação do mapa"
+	layer.item_selected.connect(func(i):
+		map.layer=layer.get_item_text(i)
+		map.queue_redraw()
+		_update_layer_description())
+	var people_toggle:=CheckButton.new();people_toggle.text="Pessoas";people_toggle.button_pressed=true;people_toggle.tooltip_text="Mostrar ou ocultar moradores";map_toolbar.add_child(people_toggle)
+	people_toggle.toggled.connect(func(b):map.show_people=b;map.queue_redraw())
+	names_toggle=CheckButton.new();names_toggle.text="Nomes";names_toggle.button_pressed=true;names_toggle.tooltip_text="Mostrar ou ocultar nomes de cidades e reinos";map_toolbar.add_child(names_toggle)
+	names_toggle.toggled.connect(func(b):map.show_labels=b;map.queue_redraw())
+	map=WorldMap.new();map.sim=sim;map.size_flags_horizontal=Control.SIZE_EXPAND_FILL;map.size_flags_vertical=Control.SIZE_EXPAND_FILL;map.custom_minimum_size=Vector2(350,250)
 	map.tile_clicked.connect(found);map.realm_selected.connect(select_realm);map.person_selected.connect(select_person);map.city_selected.connect(select_city);map.army_selected.connect(select_army)
-	left.add_child(map)
-	_label(left,"Roda: zoom · botão direito: arrastar · clique no reino/pessoa · Ctrl+clique na cidade",12)
-	var right:=VBoxContainer.new();right.custom_minimum_size.x=365;main.add_child(right)
-	var insp:=_panel(right)
-	realm_select=_option(insp,["Selecione um reino"])
+	map_panel.add_child(map)
+	var nav:=HBoxContainer.new();nav.add_theme_constant_override("separation",5);map_panel.add_child(nav)
+	_button(nav,"−",func():map.zoom_at(map.zoom/1.22,map.size*.5)).tooltip_text="Afastar"
+	zoom_label=_button(nav,"100%",func():map.reset_camera());zoom_label.custom_minimum_size.x=72;zoom_label.tooltip_text="Voltar à vista geral"
+	_button(nav,"+",func():map.zoom_at(map.zoom*1.22,map.size*.5)).tooltip_text="Aproximar"
+	_button(nav,"Centralizar",func():
+		if sim.realms.has(selected):map.center_at(sim.realms[selected].capital)
+		else:map.reset_camera()).tooltip_text="Centralizar a capital selecionada"
+	hover_label=_label(nav,"Roda: zoom  ·  Arraste com botão direito",11,C_MUTED);hover_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;hover_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	focus_button=_button(nav,"Ampliar mapa",_toggle_map_focus);focus_button.tooltip_text="Ocultar ou restaurar os painéis de inspeção e crônica"
+	map.hover_changed.connect(func(message):hover_label.text=message;hover_label.tooltip_text=message)
+	map.view_changed.connect(func(z):zoom_label.text="%d%%"%roundi(z*100))
+	layer_description=_label(map_panel,"",11,C_MUTED);layer_description.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	_update_layer_description()
+	layer_description.hide()
+	# Chronology is part of the exploration pane, not a separate wall of text.
+	var log_box:=_panel(left,7);log_box.get_parent().size_flags_vertical=Control.SIZE_FILL
+	chronicle_panel=log_box.get_parent()
+	var log_header:=HBoxContainer.new();log_header.add_theme_constant_override("separation",6);log_box.add_child(log_header)
+	_label(log_header,"Crônica",17,C_GOLD).add_theme_font_override("font",DISPLAY_FONT)
+	_spacer(log_header)
+	event_filter=_option(log_header,["Todos os eventos","Reino selecionado","Guerras e política","Pessoas e cidades"])
+	event_filter.custom_minimum_size.x=157;event_filter.size_flags_horizontal=Control.SIZE_FILL
+	event_filter.item_selected.connect(func(_i):log_signature=0;refresh_pending=true)
+	chronicle_toggle=_button(log_header,"Recolher",_toggle_chronicle)
+	event_log=_rich(log_box,86);event_log.size_flags_vertical=Control.SIZE_FILL
+	event_log.meta_clicked.connect(_open_event)
+	# The inspector spans the usable height and uses compact, consistently styled tabs.
+	var right:=VBoxContainer.new();right.custom_minimum_size.x=382;right.add_theme_constant_override("separation",7);main.add_child(right)
+	inspector_column=right
+	var insp:=_panel(right,10);inspector_panel=insp.get_parent()
+	var inspector_head:=HBoxContainer.new();insp.add_child(inspector_head)
+	_label(inspector_head,"Inspecionar",18,C_GOLD).add_theme_font_override("font",DISPLAY_FONT);_spacer(inspector_head)
+	realm_select=_option(inspector_head,["Selecione um reino"]);realm_select.custom_minimum_size.x=172;realm_select.size_flags_horizontal=Control.SIZE_FILL
 	realm_select.item_selected.connect(func(i):var id:=realm_select.get_item_id(i);if_valid_select(id))
+	var identity:=HBoxContainer.new();identity.add_theme_constant_override("separation",9);insp.add_child(identity)
+	identity_color=ColorRect.new();identity_color.custom_minimum_size=Vector2(6,44);identity_color.color=C_GOLD;identity.add_child(identity_color)
+	var names:=VBoxContainer.new();names.add_theme_constant_override("separation",2);names.size_flags_horizontal=Control.SIZE_EXPAND_FILL;identity.add_child(names)
+	identity_title=_label(names,"Selecione um reino",23);identity_title.add_theme_font_override("font",DISPLAY_FONT);identity_title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	identity_subtitle=_label(names,"",12,C_MUTED);identity_subtitle.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	tabs=TabContainer.new();tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL;insp.add_child(tabs)
 	var kingdom:=_tab("Reino")
-	realm_info=_rich(kingdom,175)
-	mode=_button(kingdom,"Assumir governo",toggle_mode)
-	edit_profile=_button(kingdom,"Editar características",func():open_form(true))
-	var p_row:=HBoxContainer.new();kingdom.add_child(p_row);_label(p_row,"Prioridade");priority=_option(p_row,R.BUDGETS)
-	var t_row:=HBoxContainer.new();kingdom.add_child(t_row);_label(t_row,"Tributo (%)");tax=SpinBox.new();tax.min_value=0;tax.max_value=40;tax.value=10;tax.step=1;tax.size_flags_horizontal=Control.SIZE_EXPAND_FILL;t_row.add_child(tax)
+	var numbers:=GridContainer.new();numbers.columns=2;numbers.add_theme_constant_override("h_separation",5);numbers.add_theme_constant_override("v_separation",5);kingdom.add_child(numbers)
+	_metric(numbers,"population","POPULAÇÃO",realm_stats,C_GREEN)
+	_metric(numbers,"territory","TERRITÓRIO",realm_stats)
+	_metric(numbers,"food","ALIMENTOS",realm_stats)
+	_metric(numbers,"gold","TESOURO",realm_stats,C_GOLD)
+	var meter1:=_meter(kingdom,"Estabilidade",C_GREEN);stability_bar=meter1[0];stability_label=meter1[1]
+	var meter2:=_meter(kingdom,"Legitimidade",C_GOLD);legitimacy_bar=meter2[0];legitimacy_label=meter2[1]
+	realm_info=_rich(kingdom,75)
+	var actions:=HBoxContainer.new();actions.add_theme_constant_override("separation",5);kingdom.add_child(actions)
+	mode=_button(actions,"Assumir governo",toggle_mode,true);mode.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	edit_profile=_button(actions,"Editar reino",func():open_form(true));edit_profile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var p_row:=HBoxContainer.new();kingdom.add_child(p_row);_label(p_row,"Prioridade",12,C_MUTED);priority=_option(p_row,R.BUDGETS)
+	var t_row:=HBoxContainer.new();kingdom.add_child(t_row);_label(t_row,"Tributo (%)",12,C_MUTED);tax=SpinBox.new();tax.min_value=0;tax.max_value=40;tax.value=10;tax.step=1;tax.size_flags_horizontal=Control.SIZE_EXPAND_FILL;t_row.add_child(tax)
 	apply_policy=_button(kingdom,"Aplicar política",func():sim.set_policy(selected,priority.get_item_text(priority.selected),tax.value/100.0);status.text="Política registrada.")
 	var individuals:=_tab("Pessoas")
-	_label(individuals,"Habitantes do reino selecionado")
+	citizen_search=LineEdit.new();citizen_search.placeholder_text="Buscar habitante pelo nome";citizen_search.custom_minimum_size.y=32;individuals.add_child(citizen_search)
+	citizen_search.text_changed.connect(func(_t):citizen_signature=0;refresh_pending=true)
 	citizen_select=_option(individuals,["Selecione uma pessoa"])
 	citizen_select.item_selected.connect(func(i):select_person(citizen_select.get_item_id(i)))
-	_button(individuals,"Localizar pessoa no mapa",func():
-		if sim.people.has(person_id) and sim.people[person_id].alive:map.zoom=4.0;map.center_at(sim.people[person_id].tile)
-	)
-	person_info=_rich(individuals,190)
+	_button(individuals,"Localizar no mapa",func():
+		if sim.people.has(person_id) and sim.people[person_id].alive:map.zoom=8.0;map.center_at(sim.people[person_id].tile))
+	var portrait:=_portrait(individuals);person_portrait=portrait[0];person_heading=portrait[1];person_subheading=portrait[2]
+	var pm:=_meter(individuals,"Satisfação",C_GREEN);person_mood_bar=pm[0];person_mood_value=pm[1]
+	var pl:=_meter(individuals,"Lealdade",C_GOLD);person_loyalty_bar=pl[0];person_loyalty_value=pl[1]
+	person_info=_rich(individuals,90)
 	var cities_tab:=_tab("Cidades")
 	city_select=_option(cities_tab,["Selecione uma cidade"])
 	city_select.item_selected.connect(func(i):select_city(city_select.get_item_id(i)))
-	_button(cities_tab,"Localizar cidade",func():
-		if sim.cities.has(city_id):map.zoom=3.4;map.center_at(sim.cities[city_id].tile)
-	)
-	city_info=_rich(cities_tab,190)
+	_button(cities_tab,"Localizar no mapa",func():
+		if sim.cities.has(city_id):map.zoom=8.5;map.center_at(sim.cities[city_id].tile))
+	var cp:=_portrait(cities_tab);city_portrait=cp[0];city_heading=cp[1];city_subheading=cp[2]
+	city_info=_rich(cities_tab,120)
 	var society:=_tab("Sociedade")
-	society_info=_rich(society,185)
+	society_info=_rich(society,115)
 	revolt_button=_button(society,"Intervir: provocar revolta",confirm_revolt)
 	var diplomacy:=_tab("Diplomacia")
-	_label(diplomacy,"Outro reino")
+	_label(diplomacy,"Outro reino",12,C_MUTED)
 	target_select=_option(diplomacy,["Selecione"])
 	target_select.item_selected.connect(func(_i):refresh_pending=true)
-	var acts:=HBoxContainer.new();diplomacy.add_child(acts)
+	var acts:=GridContainer.new();acts.columns=2;acts.add_theme_constant_override("h_separation",5);diplomacy.add_child(acts)
 	for action in ["Comércio","Aliança","Guerra","Trégua"]:
-		var btn:=_button(acts,action,func():diplomatic_action(action))
+		var btn:=_button(acts,action,func():diplomatic_action(action));btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		dip_buttons.append(btn)
-	diplomacy_info=_rich(diplomacy,190)
-	var bottom:=HBoxContainer.new();v.add_child(bottom)
-	var log_box:=_panel(bottom)
-	log_box.get_parent().size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var log_header:=HBoxContainer.new();log_box.add_child(log_header)
-	_label(log_header,"CRÔNICA",16)
-	var log_gap:=Control.new();log_gap.size_flags_horizontal=Control.SIZE_EXPAND_FILL;log_header.add_child(log_gap)
-	event_filter=_option(log_header,["Todos os eventos","Reino selecionado","Guerras e política","Pessoas e cidades"])
-	event_filter.size_flags_horizontal=Control.SIZE_FILL
-	event_filter.item_selected.connect(func(_i):log_signature=0;refresh_pending=true)
-	event_log=_rich(log_box,122);event_log.size_flags_vertical=Control.SIZE_FILL
-	status=_label(v,"",13);status.add_theme_color_override("font_color",Color("#a9caaf"))
+	diplomacy_info=_rich(diplomacy,120)
+	var foot:=HBoxContainer.new();v.add_child(foot)
+	var dot:=ColorRect.new();dot.color=C_GREEN;dot.custom_minimum_size=Vector2(6,13);dot.size_flags_vertical=Control.SIZE_SHRINK_CENTER;foot.add_child(dot)
+	status=_label(foot,"",12,C_MUTED);status.size_flags_horizontal=Control.SIZE_EXPAND_FILL;status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	summary=_label(foot,"",12,C_MUTED)
 	_build_form()
+
+func _update_layer_description()->void:
+	if not is_instance_valid(layer_description):return
+	var descriptions:Dictionary={"Política":"CORES  •  Fronteiras e soberania de cada reino","Terreno":"TERRENO  •  Mar, planícies, florestas e montanhas","Religião":"CORES  •  Religião oficial dos reinos","Ideologia":"CORES  •  Ideologia oficial dos reinos","Estabilidade":"ESTABILIDADE  •  Vermelho: crítica   →   Verde: alta"}
+	layer_description.text=descriptions.get(map.layer,"")
+	if is_instance_valid(hover_label):
+		hover_label.text=layer_description.text
+		hover_label.tooltip_text=layer_description.text
+
+func _open_event(meta:Variant)->void:
+	var key:=str(meta)
+	if not event_links.has(key):return
+	var e:Dictionary=event_links[key]
+	for pid in e.persons:
+		if sim.people.has(pid):
+			select_person(pid)
+			if sim.people[pid].alive:map.zoom=6.0;map.center_at(sim.people[pid].tile)
+			return
+	for id in e.affected:
+		if sim.realms.has(id):
+			select_realm(id);map.center_at(sim.realms[id].capital);return
+	status.text="O acontecimento pertence a uma civilização que já não existe."
+
+func _input(event:InputEvent)->void:
+	if not event is InputEventKey or not event.pressed or event.echo:return
+	if not is_instance_valid(map) or (is_instance_valid(popup) and popup.visible):return
+	var focused:=get_viewport().gui_get_focus_owner()
+	if focused is LineEdit or focused is TextEdit:return
+	if event.keycode==KEY_SPACE:
+		_set_running(not running);get_viewport().set_input_as_handled()
+	elif event.keycode==KEY_ESCAPE and map.founding:
+		map.founding=false;pending.clear();refresh_pending=true;status.text="Fundação cancelada.";get_viewport().set_input_as_handled()
+	elif event.keycode==KEY_ESCAPE and map_focus:
+		_toggle_map_focus();get_viewport().set_input_as_handled()
+	elif event.keycode==KEY_EQUAL or event.keycode==KEY_KP_ADD:
+		map.zoom_at(map.zoom*1.22,map.size*.5);get_viewport().set_input_as_handled()
+	elif event.keycode==KEY_MINUS or event.keycode==KEY_KP_SUBTRACT:
+		map.zoom_at(map.zoom/1.22,map.size*.5);get_viewport().set_input_as_handled()
 
 func if_valid_select(id:int)->void:
 	if id>0:select_realm(id)
 func _build_form()->void:
-	popup=ConfirmationDialog.new();popup.title="Fundar civilização";popup.ok_button_text="Confirmar";popup.min_size=Vector2i(470,550);add_child(popup)
-	var form:=VBoxContainer.new();form.add_theme_constant_override("separation",5);popup.add_child(form)
-	_label(form,"Nome")
-	var name_input:=LineEdit.new();form.add_child(name_input);fields["name"]=name_input
+	popup=ConfirmationDialog.new();popup.title="Fundar civilização";popup.ok_button_text="Confirmar";popup.cancel_button_text="Cancelar";popup.min_size=Vector2i(540,440);add_child(popup)
+	var form:=VBoxContainer.new();form.add_theme_constant_override("separation",10);popup.add_child(form)
+	var instruction:=_label(form,"Configure a identidade e as instituições do reino.",14,C_MUTED)
+	instruction.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var grid:=GridContainer.new();grid.columns=2;grid.add_theme_constant_override("h_separation",12);grid.add_theme_constant_override("v_separation",10);form.add_child(grid)
+	_label(grid,"Nome",13,C_MUTED)
+	var name_input:=LineEdit.new();name_input.placeholder_text="Nome da civilização";name_input.max_length=40;name_input.size_flags_horizontal=Control.SIZE_EXPAND_FILL;grid.add_child(name_input);fields["name"]=name_input
 	for def in [["government","Forma de governo",WorldSim.REGIMES],["economy","Sistema econômico",WorldSim.ECONOMIES],["ideology","Ideologia política",WorldSim.IDEOLOGIES],["religion","Religião oficial",WorldSim.FAITHS],["religious_policy","Política de culto",R.RELIGIOUS_POLICIES],["stance","Orientação militar",WorldSim.STANCES]]:
-		_label(form,def[1]);fields[def[0]]=_option(form,def[2])
-	_label(form,"População inicial")
-	var pop:=SpinBox.new();pop.min_value=5;pop.max_value=200;pop.value=36;fields.population=pop;form.add_child(pop)
+		_label(grid,def[1],13,C_MUTED);fields[def[0]]=_option(grid,def[2])
+	_label(grid,"População inicial",13,C_MUTED)
+	var pop:=SpinBox.new();pop.min_value=5;pop.max_value=200;pop.value=36;pop.size_flags_horizontal=Control.SIZE_EXPAND_FILL;fields.population=pop;grid.add_child(pop)
 	popup.confirmed.connect(func():
 		var spec:Dictionary={"name":fields.name.text,"population":int(fields.population.value)}
 		for k in ["government","economy","ideology","religion","religious_policy","stance"]:
 			var o:OptionButton=fields[k];spec[k]=o.get_item_text(o.selected)
 		if edit_mode:sim.set_profile(selected,spec);status.text="Características alteradas; crenças individuais preservadas."
-		else:pending=spec;map.founding=true;status.text="Clique em uma planície ou floresta livre."
+		else:pending=spec;map.founding=true;status.text="Clique em planície ou floresta livre para fundar."
+		refresh_pending=true
 	)
 func open_form(edit:bool)->void:
 	if edit and not sim.realms.has(selected):return
@@ -233,6 +514,8 @@ func select_realm(id:int)->void:
 	if selected!=id:
 		selected=id;army_id=0
 		map.selected=id
+		map.selected_person=0
+		if is_instance_valid(citizen_search):citizen_search.clear()
 		citizen_signature=0;city_signature=0;selector_signature=0;log_signature=0
 		var r:Dictionary=sim.realms[id]
 		person_id=r.leader
@@ -261,7 +544,7 @@ func toggle_mode()->void:
 func confirm_new_world()->void:
 	var d:=ConfirmationDialog.new();d.title="Novo mundo?";d.dialog_text="Substitui o mundo atual. Salve antes se quiser preservá-lo.";add_child(d)
 	d.confirmed.connect(func():
-		running=false;run_button.text="▶ Rodar";selected=0;person_id=0;city_id=0;army_id=0;map.selected=0;map.founding=false;pending.clear()
+		running=false;run_button.text="▶ Rodar";selected=0;person_id=0;city_id=0;army_id=0;map.selected=0;map.selected_person=0;map.founding=false;pending.clear();map.reset_camera()
 		selector_signature=0;citizen_signature=0;city_signature=0;log_signature=0
 		sim.generate(randi_range(1,9999999));status.text="Mundo vazio: funde suas civilizações.";d.queue_free())
 	d.canceled.connect(d.queue_free);d.popup_centered()
@@ -310,12 +593,21 @@ func refresh_selectors()->void:
 		city_select.clear();city_select.add_item("Nenhuma cidade",0)
 		return
 	var r:Dictionary=sim.realms[selected]
-	var people_sig:int=hash([selected,r.people])
+	var query:=citizen_search.text.strip_edges().to_lower()
+	var people_sig:int=hash([selected,r.people,query])
 	if citizen_signature!=people_sig:
 		citizen_signature=people_sig;citizen_select.clear()
 		for pid in r.people:
-			citizen_select.add_item(sim.people[pid].name,pid)
-		if citizen_select.item_count==0:citizen_select.add_item("Nenhum habitante",0)
+			if query.is_empty() or query in str(sim.people[pid].name).to_lower():citizen_select.add_item(sim.people[pid].name,pid)
+		if citizen_select.item_count==0:
+			citizen_select.add_item("Nenhum habitante encontrado",0)
+			if not query.is_empty():person_id=0;map.selected_person=0
+		elif not query.is_empty():
+			var matches:=false
+			for i in range(citizen_select.item_count):
+				if citizen_select.get_item_id(i)==person_id:matches=true;break
+			if not matches:
+				person_id=citizen_select.get_item_id(0);map.selected_person=person_id
 	if person_id>0:_select_id(citizen_select,person_id)
 	var city_sig:int=hash([selected,r.cities])
 	if city_signature!=city_sig:
@@ -331,17 +623,46 @@ func refresh()->void:
 		selected=0;map.selected=0;selector_signature=0
 		if not sim.realms.is_empty():select_realm(sim.realms.keys()[0])
 	date.text=sim.date_label()
-	summary.text="%d reinos  ·  %d cidades  ·  %d habitantes  ·  %d exércitos  |  %s"%[sim.realms.size(),sim.cities.size(),sim.live_count(),sim.armies.size(),"Observador" if not sim.realms.has(sim.controlled_id) else "Governante de "+sim.realms[sim.controlled_id].name]
+	world_stats.realms.text=str(sim.realms.size())
+	world_stats.cities.text=str(sim.cities.size())
+	world_stats.people.text=str(sim.live_count())
+	world_stats.armies.text=str(sim.armies.size())
+	mode_label.text="OBSERVADOR" if not sim.realms.has(sim.controlled_id) else "GOVERNO"
+	mode_label.tooltip_text="Modo observador" if not sim.realms.has(sim.controlled_id) else "Governa "+str(sim.realms[sim.controlled_id].name)
+	mode_label.add_theme_color_override("font_color",C_GREEN if sim.controlled_id==0 else C_GOLD)
+	summary.text="v0.3  •  Espaço: pausar  •  Ctrl+clique: cidade"
+	cancel_button.visible=map.founding
 	refresh_selectors()
 	var has:=sim.realms.has(selected)
 	var governance:=has and sim.controlled_id==selected
-	mode.disabled=not has and sim.controlled_id==0;mode.text="Voltar ao observador" if sim.controlled_id!=0 else "Assumir governo"
+	if has:
+		var r:Dictionary=sim.realms[selected]
+		identity_title.text=r.name
+		identity_title.tooltip_text=r.name
+		identity_color.color=Color(r.color)
+		identity_subtitle.text="%s  •  %s"%[r.government,r.ideology]
+		identity_subtitle.tooltip_text=identity_subtitle.text
+		realm_stats.population.text=str(r.population)
+		realm_stats.territory.text="%d"%r.tiles.size()
+		realm_stats.food.text="%d"%roundi(r.food)
+		realm_stats.gold.text="%d"%roundi(r.gold)
+		stability_bar.value=r.stability;legitimacy_bar.value=r.legitimacy
+		stability_label.text="%.0f / 100"%r.stability;legitimacy_label.text="%.0f / 100"%r.legitimacy
+	else:
+		identity_title.text="Nenhum reino"
+		identity_subtitle.text="Funde uma civilização para começar"
+		identity_color.color=C_EDGE
+		for card in realm_stats.values():card.text="—"
+		stability_bar.value=0;legitimacy_bar.value=0
+		stability_label.text="—";legitimacy_label.text="—"
+	mode.disabled=not has and sim.controlled_id==0;mode.text="Voltar a observar" if sim.controlled_id!=0 else "Assumir governo"
 	edit_profile.disabled=not has
 	apply_policy.disabled=not governance;priority.disabled=not governance;tax.editable=governance
 	revolt_button.disabled=not has or sim.controlled_id!=0
 	for b in dip_buttons:b.disabled=not has or target_select.item_count<1 or target_select.get_item_id(maxi(0,target_select.selected))==0 or (sim.controlled_id!=0 and not governance)
 	realm_info.text="Selecione um território ou reino." if not has else realm_text(sim.realms[selected])
 	person_info.text=person_text(person_id)
+	_refresh_portraits()
 	city_info.text=city_text(city_id)
 	society_info.text=society_text(selected)
 	diplomacy_info.text=diplomacy_text(selected)
@@ -349,22 +670,50 @@ func refresh()->void:
 	if sig!=log_signature:
 		log_signature=sig
 		var lines:PackedStringArray=[]
+		event_links.clear()
 		for e in sim.chronicle:
 			if lines.size()>=65:break
 			if event_filter.selected==1 and selected not in e.affected:continue
 			if event_filter.selected==2 and e.category not in ["Guerra","Guerra civil","Batalha","Anexação","Conquista","Revolução","Paz","Eleição","Sucessão","Diplomacia","Reforma","Exército"]:continue
 			if event_filter.selected==3 and e.category not in ["Família","Pessoa","Construção","Colonização","Fundação"]:continue
-			lines.append("[color=#a9c2a0]%s · %s[/color]  [b]%s[/b]\n%s"%[sim.date_label(e.month),safe(e.category),safe(e.subject),safe(e.reason)])
+			var category_color:="#a6c9b1"
+			if e.category in ["Guerra","Guerra civil","Batalha","Anexação","Conquista","Revolução"]:category_color="#e6a58c"
+			elif e.category in ["Comércio","Diplomacia","Paz"]:category_color="#b4d8d9"
+			elif e.category in ["Construção","Colonização","Fundação"]:category_color="#dfc28a"
+			var key:=str(lines.size())
+			event_links[key]=e
+			lines.append("[font_size=12][color=%s]%s  •  %s[/color][/font_size]\n[b]%s[/b]  [url=%s][color=#dfc28a]Investigar[/color][/url]\n[color=#c4cdbb]%s[/color]"%[category_color,sim.date_label(e.month),safe(e.category),safe(e.subject),key,safe(e.reason)])
 		event_log.text="\n\n".join(lines) if not lines.is_empty() else "Nenhum acontecimento para este filtro."
 	map.queue_redraw()
 
+func _refresh_portraits()->void:
+	if sim.people.has(person_id):
+		var p:Dictionary=sim.people[person_id]
+		var col:=Color(sim.realms[p.realm].color) if sim.realms.has(p.realm) else Color("#938b79")
+		person_portrait.texture=map._sprite("pessoa",col,p.job,0,person_id%4,p.age<15*12)
+		person_heading.text=p.name;person_heading.tooltip_text=p.name
+		person_subheading.text="%d anos  •  %s  •  %s"%[int(p.age/12.0),p.job,"Vivo" if p.alive else "Falecido"]
+		person_mood_bar.value=p.mood;person_loyalty_bar.value=p.loyalty
+		person_mood_value.text="%.0f / 100"%p.mood;person_loyalty_value.text="%.0f / 100"%p.loyalty
+	else:
+		person_portrait.texture=null;person_heading.text="Nenhuma pessoa";person_subheading.text=""
+		person_mood_bar.value=0;person_loyalty_bar.value=0;person_mood_value.text="—";person_loyalty_value.text="—"
+	if sim.cities.has(city_id):
+		var c:Dictionary=sim.cities[city_id]
+		var col:=Color(sim.realms[c.realm].color) if sim.realms.has(c.realm) else Color("#938b79")
+		var kind:="Mercado" if c.buildings["Mercado"]>0 else "Moradias"
+		city_portrait.texture=map._sprite(kind,col)
+		city_heading.text=c.name;city_heading.tooltip_text=c.name
+		city_subheading.text="%s  •  %d habitantes"%[c.level,c.population]
+	else:
+		city_portrait.texture=null;city_heading.text="Nenhuma cidade";city_subheading.text=""
+
 func realm_text(r:Dictionary)->String:
-	var title:="[font_size=20][color=%s][b]%s[/b][/color][/font_size]"%[r.color,safe(r.name)]
-	return title+"\n[b]Líder:[/b] "+label_person(r.leader)+"\n"+safe(r.government)+" · "+safe(r.ideology)+"\n"+safe(r.economy)+" · "+safe(r.stance)+"\nReligião oficial: "+safe(r.religion)+"\n"+safe(r.religious_policy)+"\n\n[b]População[/b] %d  |  [b]Cidades[/b] %d\n[b]Território[/b] %d  |  [b]Moradias[/b] %d\nAlimentos %.0f (%+.1f/mês)\nMadeira %.0f · Pedra %.0f\nFerramentas %.0f · Tesouro %.0f\nEstabilidade %.0f/100 · Legitimidade %.0f/100\nTributo %.0f%%\n\n[b]Por que está assim?[/b]\n%s"%[r.population,r.cities.size(),r.tiles.size(),r.houses,r.food,r.last_food,r.wood,r.stone,r.tools,r.gold,r.stability,r.legitimacy,r.tax*100,safe(r.last_reason)]
+	var trend_color:="#9bcaa5" if r.last_food>=0 else "#e6a58c"
+	return "[color=#dfc28a][b]GOVERNO E INSTITUIÇÕES[/b][/color]\nLíder: [b]%s[/b]\n%s  •  %s\nReligião: %s\n%s\n\n[color=#dfc28a][b]RECURSOS E INFRAESTRUTURA[/b][/color]\nCidades %d  ·  Moradias %d\nMadeira %.0f  ·  Pedra %.0f  ·  Ferramentas %.0f\nAlimentos [color=%s]%+.1f/mês[/color]  ·  Tributo %.0f%%\n\n[color=#dfc28a][b]O QUE ESTÁ ACONTECENDO?[/b][/color]\n%s"%[label_person(r.leader),safe(r.economy),safe(r.stance),safe(r.religion),safe(r.religious_policy),r.cities.size(),r.houses,r.wood,r.stone,r.tools,trend_color,r.last_food,r.tax*100,safe(r.last_reason)]
 func person_text(pid:int)->String:
 	if not sim.people.has(pid):return "Escolha uma pessoa da lista ou clique em um personagem ao aproximar o mapa."
 	var p:Dictionary=sim.people[pid]
-	var alive:String="Vivo" if p.alive else "Falecido"
 	var friends:PackedStringArray=[]
 	for f in p.friends:
 		if absf(p.friends[f])>=8:friends.append(label_person(f)+" (%+.0f)"%p.friends[f])
@@ -373,13 +722,13 @@ func person_text(pid:int)->String:
 	for cid in p.children:children.append(label_person(cid))
 	var hist:PackedStringArray=[]
 	for h in p.history:hist.append(safe(h))
-	return "[font_size=18][b]%s[/b][/font_size]\n%d anos · %s · %s\n[b]Traços:[/b] %s\n[b]Clã:[/b] %s  ·  Prestígio %.1f\n[b]Religião:[/b] %s (devoção %.0f)\n[b]Ideologia:[/b] %s\n[b]Atividade:[/b] %s\n\nSaúde %.0f · Descanso %.0f\nFome %.0f · Satisfação %.0f\nLealdade %.0f · Riqueza %.1f\nHabilidade %.2f\n\n[b]Família[/b]\nCônjuge: %s\nPais: %s, %s\nFilhos: %s\n\n[b]Relações[/b]\n%s\n\n[b]Memórias[/b]\n%s"%[safe(p.name),int(p.age/12.0),alive,safe(p.job),", ".join(p.traits),safe(sim.clans[p.clan].name),sim.clans[p.clan].prestige,safe(p.faith),p.devotion,safe(p.ideology),safe(p.activity),p.health,p.rest,p.hunger,p.mood,p.loyalty,p.wealth,p.skill,label_person(p.spouse),label_person(p.parents[0]),label_person(p.parents[1]),", ".join(children) if not children.is_empty() else "—","\n".join(friends) if not friends.is_empty() else "Ainda sem vínculos fortes.","\n".join(hist)]
+	return "[color=#dfc28a][b]IDENTIDADE[/b][/color]\n[b]Traços:[/b] %s\n[b]Clã:[/b] %s  ·  Prestígio %.1f\n[b]Religião:[/b] %s (devoção %.0f)\n[b]Ideologia:[/b] %s\n[b]Atividade:[/b] %s\n\nSaúde %.0f · Descanso %.0f\nFome %.0f · Satisfação %.0f\nLealdade %.0f · Riqueza %.1f\nHabilidade %.2f\n\n[color=#dfc28a][b]Família[/b][/color]\nCônjuge: %s\nPais: %s, %s\nFilhos: %s\n\n[color=#dfc28a][b]Relações[/b][/color]\n%s\n\n[color=#dfc28a][b]Memórias[/b][/color]\n%s"%[", ".join(p.traits),safe(sim.clans[p.clan].name),sim.clans[p.clan].prestige,safe(p.faith),p.devotion,safe(p.ideology),safe(p.activity),p.health,p.rest,p.hunger,p.mood,p.loyalty,p.wealth,p.skill,label_person(p.spouse),label_person(p.parents[0]),label_person(p.parents[1]),", ".join(children) if not children.is_empty() else "—","\n".join(friends) if not friends.is_empty() else "Ainda sem vínculos fortes.","\n".join(hist)]
 func city_text(cid:int)->String:
 	if not sim.cities.has(cid):return "Escolha um assentamento."
 	var c:Dictionary=sim.cities[cid]
 	var rows:PackedStringArray=[]
 	for key in R.BUILDINGS:rows.append("%s: %d"%[key,c.buildings[key]])
-	return "[font_size=18][b]%s[/b][/font_size]\n%s · %d habitantes\nSoberania: %s\nAgitação regional: %.0f/100\n\n[b]Construções[/b]\n%s\n\n[b]História[/b]\n%s"%[safe(c.name),safe(c.level),c.population,safe(sim.realms[c.realm].name) if sim.realms.has(c.realm) else "independente",c.unrest,"\n".join(rows),"\n".join(c.history)]
+	return "[color=#dfc28a][b]ADMINISTRAÇÃO[/b][/color]\nSoberania: %s\nAgitação regional: %.0f/100\n\n[color=#dfc28a][b]Construções[/b][/color]\n%s\n\n[color=#dfc28a][b]História[/b][/color]\n%s"%[safe(sim.realms[c.realm].name) if sim.realms.has(c.realm) else "independente",c.unrest,"\n".join(rows),"\n".join(c.history)]
 func society_text(id:int)->String:
 	if not sim.realms.has(id):return "Selecione um reino."
 	var r:Dictionary=sim.realms[id]
@@ -396,7 +745,7 @@ func society_text(id:int)->String:
 	var cs:PackedStringArray=[]
 	for c in clan_counts:cs.append("%s — %d membros, prestígio %.1f"%[safe(sim.clans[c].name),clan_counts[c],sim.clans[c].prestige])
 	var pol:Dictionary=R.political_model(r);var eco:Dictionary=R.economy_model(r.economy)
-	return "[b]Grupos políticos[/b]\n"+"\n\n".join(f)+"\n\n[b]Crenças individuais[/b]\n"+"\n".join(faith)+"\n\n[b]Profissões[/b]\n"+"\n".join(jobs)+"\n\n[b]Clãs[/b]\n"+"\n".join(cs)+"\n\n[b]Regras institucionais[/b]\nCentralização %.0f%% · direitos %.0f%%\nCapital privado %.0f%% · redistribuição %.0f%%\nMobilização potencial %.0f%%"%[pol.centralization*100,pol.rights*100,eco.private*100,eco.redistribution*100,pol.military*100]
+	return "[color=#dfc28a][b]Grupos políticos[/b][/color]\n"+"\n\n".join(f)+"\n\n[color=#dfc28a][b]Crenças individuais[/b][/color]\n"+"\n".join(faith)+"\n\n[color=#dfc28a][b]Profissões[/b][/color]\n"+"\n".join(jobs)+"\n\n[color=#dfc28a][b]Clãs[/b][/color]\n"+"\n".join(cs)+"\n\n[color=#dfc28a][b]Regras institucionais[/b][/color]\nCentralização %.0f%% · direitos %.0f%%\nCapital privado %.0f%% · redistribuição %.0f%%\nMobilização potencial %.0f%%"%[pol.centralization*100,pol.rights*100,eco.private*100,eco.redistribution*100,pol.military*100]
 func diplomacy_text(id:int)->String:
 	if not sim.realms.has(id):return "Selecione um reino."
 	var lines:PackedStringArray=[]
@@ -408,4 +757,4 @@ func diplomacy_text(id:int)->String:
 	for aid in sim.armies:
 		var a:Dictionary=sim.armies[aid]
 		if a.realm==id or aid==army_id:armies_text.append("[b]Exército %d[/b] · %d soldados\nMoral %.0f · vitórias %d\nAlvo: %s"%[aid,a.soldiers.size(),a.morale,a.wins,safe(sim.realms[a.enemy].name) if sim.realms.has(a.enemy) else "—"])
-	return "[b]Relações internacionais[/b]\n"+"\n\n".join(lines)+"\n\n[b]Forças mobilizadas[/b]\n"+("\n\n".join(armies_text) if not armies_text.is_empty() else "Nenhuma força em campanha.")
+	return "[color=#dfc28a][b]Relações internacionais[/b][/color]\n"+"\n\n".join(lines)+"\n\n[color=#dfc28a][b]Forças mobilizadas[/b][/color]\n"+("\n\n".join(armies_text) if not armies_text.is_empty() else "Nenhuma força em campanha.")
