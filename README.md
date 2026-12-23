@@ -1,3 +1,9 @@
+# Genesis Legado v0.9 · Cartas e fronteiras
+
+Abra project.godot no Godot 4.8 e pressione F5. Consulte o [guia da v0.9](docs/LEGADO_V09.md) para ordens contextuais, eventos, defesa e correspondência.
+
+---
+
 # Genesis Legado v0.8 — A vida no vale
 
 Novo mapa local ampliado, animais, barra de ordens inferior, caça, criação, comércio, clima e objetivos. Consulte [o guia e os testes da v0.8](docs/LEGADO_V08.md). As versões anteriores permanecem em branches e cenas independentes.
