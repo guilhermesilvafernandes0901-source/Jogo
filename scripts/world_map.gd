@@ -5,6 +5,7 @@ signal realm_selected(id:int)
 signal person_selected(id:int)
 signal city_selected(id:int)
 signal army_selected(id:int)
+signal site_selected(key:String)
 signal view_changed(zoom_level:float)
 signal hover_changed(description:String)
 const ART=preload("res://scripts/world_art.gd")
@@ -25,6 +26,15 @@ var show_armies:=true
 var show_labels:=true
 var frame_timer:=0.0
 var last_fraction:=-1.0
+var animating:=false
+var routine_clock:=18.0
+var last_clock:=0.0
+var plan:Dictionary={}
+var hit_sites:Dictionary={}
+var visible_civilians:=0
+var omitted_civilians:=0
+var last_visual_positions:Dictionary={}
+var last_layout_hash:=0
 var hit_people:Dictionary={}
 var hit_cities:Dictionary={}
 var hit_armies:Dictionary={}
@@ -48,25 +58,34 @@ func _ready()->void:
 	set_process(true)
 
 func _process(delta:float)->void:
+	if animating:routine_clock+=minf(delta,.12)
 	frame_timer+=delta
-	if frame_timer>=0.045:
+	if frame_timer>=0.040:
 		frame_timer=0.0
-		if not is_equal_approx(last_fraction,fraction):
+		if animating or not is_equal_approx(last_fraction,fraction):
 			last_fraction=fraction
 			queue_redraw()
 
 func tile_size()->float:
-	return clampf(minf(size.x/WorldSim.WIDTH,size.y/WorldSim.HEIGHT)*zoom,2.0,154.0)
+	return clampf(minf(size.x/WorldSim.WIDTH,size.y/WorldSim.HEIGHT)*zoom,2.0,260.0)
 
 func origin()->Vector2:
 	return (size-Vector2(WorldSim.WIDTH,WorldSim.HEIGHT)*tile_size())*.5+offset
 
 func center_at(tile:int)->void:
 	if sim==null or tile<0 or tile>=sim.terrain.size():return
-	offset=(Vector2(WorldSim.WIDTH,WorldSim.HEIGHT)*.5-Vector2(sim.pos(tile))-Vector2(.5,.5))*tile_size()
+	center_world(Vector2(sim.pos(tile))+Vector2(.5,.5))
+
+func center_world(point:Vector2)->void:
+	offset=(Vector2(WorldSim.WIDTH,WorldSim.HEIGHT)*.5-point)*tile_size()
 	_clamp_offset()
-	view_changed.emit(zoom)
-	queue_redraw()
+	view_changed.emit(zoom);queue_redraw()
+
+func center_person(pid:int)->void:
+	if not sim.people.has(pid) or not sim.people[pid].alive:return
+	plan=sim.get_settlements()
+	var r:=routine_for(pid)
+	center_world(r.position)
 
 func reset_camera()->void:
 	zoom=1.0
@@ -81,7 +100,7 @@ func _clamp_offset()->void:
 
 func zoom_at(value:float,at:Vector2)->void:
 	var world:Vector2=(at-origin())/tile_size()
-	zoom=clampf(value,.70,16.0)
+	zoom=clampf(value,.70,22.0)
 	offset=at-(size-Vector2(WorldSim.WIDTH,WorldSim.HEIGHT)*tile_size())*.5-world*tile_size()
 	_clamp_offset()
 	view_changed.emit(zoom)
@@ -95,11 +114,17 @@ func _terrain_texture()->void:
 	map_tex=ImageTexture.create_from_image(ART.terrain_image(sim.terrain,WorldSim.WIDTH,WorldSim.HEIGHT,sim.seed_value))
 
 func _sprite(kind:String,col:Color,job:String="",step:int=0,skin:int=0,child:bool=false)->ImageTexture:
-	var key:="%s:%s:%s:%d:%d:%s"%[kind,col.to_html(),job,step,skin,child]
+	var season:=_season() if kind=="Campos" else 1
+	var key:="%s:%s:%s:%d:%d:%s:%d"%[kind,col.to_html(),job,step,skin,child,season]
 	if not sprites.has(key):
-		var img:Image=ART.person(col,job,step,skin,child) if kind=="pessoa" else ART.building(kind,col)
+		var img:Image=ART.person(col,job,step,skin,child) if kind=="pessoa" else ART.building(kind,col,season)
 		sprites[key]=ImageTexture.create_from_image(img)
 	return sprites[key]
+
+func _season()->int:
+	if sim==null:return 1
+	var m:=sim.month%12
+	return 3 if m in [0,1,11] else 0 if m in [2,3,4] else 1 if m in [5,6,7] else 2
 
 func _map_color(id:int)->Color:
 	var r:Dictionary=sim.realms[id]
@@ -128,9 +153,11 @@ func _draw()->void:
 	var extent:=Vector2(WorldSim.WIDTH,WorldSim.HEIGHT)*s
 	draw_rect(Rect2(o-Vector2(2,2),extent+Vector2(4,4)),Color("#102627"))
 	draw_texture_rect(map_tex,Rect2(o,extent),false)
-	hit_people.clear();hit_cities.clear();hit_armies.clear();label_rects.clear();label_hits.clear();city_blocks.clear();center_tiles.clear()
+	hit_people.clear();hit_cities.clear();hit_armies.clear();label_rects.clear();label_hits.clear();city_blocks.clear();center_tiles.clear();hit_sites.clear()
+	plan=sim.get_settlements()
 	for cid in sim.cities:center_tiles[sim.cities[cid].tile]=cid
 	if layer!="Terreno":_draw_territories(o,s)
+	_draw_settlements(o,s)
 	var capital_ids:Array=[]
 	var city_ids:Array=[]
 	for cid in sim.cities:
@@ -140,16 +167,17 @@ func _draw()->void:
 		if not _visible(p,s):continue
 		var capital:bool=c.tile==sim.realms[c.realm].capital
 		hit_cities[cid]=p+Vector2.ONE*s*.5
-		_draw_city(p,s,c,Color(sim.realms[c.realm].color),capital)
+		if s<17:_draw_pin(hit_cities[cid],s,Color(sim.realms[c.realm].color),capital)
 		if capital:capital_ids.append(cid)
 		else:city_ids.append(cid)
-	if show_people and s>=7:_draw_people(o,s)
+	if show_people and s>=13:_draw_people(o,s)
+	else:visible_civilians=0;omitted_civilians=0
 	if show_armies:_draw_armies(o,s)
 	if show_labels:
 		for cid in capital_ids+city_ids:
 			var c:Dictionary=sim.cities[cid]
 			var capital:bool=c.tile==sim.realms[c.realm].capital
-			if capital or s>=22:_city_label(cid,s,capital)
+			if capital or s>=23:_city_label(cid,s,capital)
 	_draw_hover(o,s)
 	_draw_hud(s)
 
@@ -160,7 +188,7 @@ func _draw_territories(o:Vector2,s:float)->void:
 		for i in r.tiles:
 			var p:=o+Vector2(sim.pos(i))*s
 			if not _visible(p,s):continue
-			draw_rect(Rect2(p,Vector2(s+.2,s+.2)),Color(col,.13 if id!=selected else .23))
+			draw_rect(Rect2(p,Vector2(s+.2,s+.2)),Color(col,.065 if id!=selected else .11))
 			for d in [Vector2i.UP,Vector2i.DOWN,Vector2i.LEFT,Vector2i.RIGHT]:
 				var n:=sim.pos(i)+Vector2i(d)
 				if sim.valid(n) and sim.owners[sim.index(n)]==id:continue
@@ -170,109 +198,185 @@ func _draw_territories(o:Vector2,s:float)->void:
 				elif d==Vector2i.DOWN:a+=Vector2(0,s);b+=Vector2(s,s)
 				elif d==Vector2i.LEFT:b+=Vector2(0,s)
 				else:a+=Vector2(s,0);b+=Vector2(s,s)
-				var thickness:=clampf(s*.065,1.5,3.0)
+				var thickness:=clampf(s*.035,1.2,2.2)
 				draw_line(a,b,Color("#233a36"),thickness+2)
 				draw_line(a,b,col.lightened(.1) if id==selected else Color(col,.88),thickness)
 
-func _draw_city(p:Vector2,s:float,c:Dictionary,col:Color,capital:bool)->void:
-	var center:=p+Vector2.ONE*s*.5
-	var b:Dictionary=c.buildings
-	var blocks:Array[int]=[c.tile]
-	city_blocks[c.tile]=c.id
-	# Only display extensions on habitable territory actually owned by this city’s kingdom.
-	var desired:=clampi(ceili((b["Moradias"]+b["Campos"])/7.0),1,5)
-	var neighbors:=sim.adjacent(c.tile)
-	for i in neighbors:
-		if blocks.size()>=desired:break
-		if sim.habitable(i) and sim.owners[i]==c.realm and not center_tiles.has(i) and not city_blocks.has(i):
-			blocks.append(i);city_blocks[i]=c.id
-	# Suburban blocks visually represent existing buildings, not additional buildings.
-	var homes:=clampi(b["Moradias"],1,18)
-	var fields_count:=clampi(b["Campos"],0,8)
-	var special:Array[String]=[]
-	for k in ["Templo","Mercado","Quartel","Oficina","Mina","Serraria"]:
-		if b[k]>0:special.append(k)
-	for block_idx in range(blocks.size()):
-		var q:=origin()+Vector2(sim.pos(blocks[block_idx]))*s
-		if not _visible(q,s):continue
-		var contents:Array[String]=[]
-		if block_idx==0:
-			contents.append_array(special)
-			for n in range(mini(homes,5 if blocks.size()>1 else 10)):contents.append("Moradias")
-			homes=maxi(0,homes-(5 if blocks.size()>1 else 10))
-			if blocks.size()==1 and fields_count>0:contents.append("Campos")
-		elif block_idx==1 and fields_count>0:
-			for n in range(mini(4,fields_count)):contents.append("Campos")
-			fields_count=maxi(0,fields_count-4)
-			for n in range(mini(2,homes)):contents.append("Moradias")
-			homes=maxi(0,homes-2)
-		else:
-			for n in range(mini(6,homes)):contents.append("Moradias")
-			homes=maxi(0,homes-6)
-			if fields_count>0:contents.append("Campos");fields_count-=1
-		_draw_block(q,s,contents,col,block_idx==0,b["Muralhas"]>0 and block_idx==0)
-		if block_idx!=0:
-			var start:=q+Vector2.ONE*s*.5
-			var direction:=(center-start).normalized()
-			var boundary:=start+direction*s*.5
-			draw_line(boundary-direction*s*.12,boundary+direction*s*.12,Color("#ad9873"),maxf(1,s*.11))
-	if s<20:
-		# Atlas pin overlays the tiny rooftops.
-		var radius:=clampf(s*.43,4.0,9.0)
-		draw_circle(center+Vector2(0,2),radius+1.5,Color("#1c302ecc"))
-		draw_circle(center,radius+1,GOLD if capital else Color("#c5c5ae"))
-		draw_circle(center,radius,col.darkened(.42))
-		var w:=radius*.67
-		draw_colored_polygon(PackedVector2Array([center+Vector2(-w,-1),center+Vector2(0,-w-1),center+Vector2(w,-1),center+Vector2(w,w),center+Vector2(-w,w)]),Color("#efe0bb"))
-	elif capital:
-		var a:=center+Vector2(s*.31,-s*.32)
-		draw_line(a,a+Vector2(0,s*.30),Color("#58452f"),maxf(1,s*.017))
-		draw_colored_polygon(PackedVector2Array([a,a+Vector2(s*.22,s*.05),a+Vector2(s*.10,s*.12),a+Vector2(0,s*.15)]),col.lightened(.13))
+func _draw_pin(center:Vector2,s:float,col:Color,capital:bool)->void:
+	var radius:=clampf(s*.43,4.0,9.0)
+	draw_circle(center+Vector2(0,2),radius+1.5,Color("#1c302ecc"))
+	draw_circle(center,radius+1,GOLD if capital else Color("#c5c5ae"))
+	draw_circle(center,radius,col.darkened(.42))
+	var w:=radius*.67
+	draw_colored_polygon(PackedVector2Array([center+Vector2(-w,-1),center+Vector2(0,-w-1),center+Vector2(w,-1),center+Vector2(w,w),center+Vector2(-w,w)]),Color("#efe0bb"))
 
-func _draw_block(p:Vector2,s:float,kinds:Array[String],col:Color,central:bool,walls:bool)->void:
-	if kinds.is_empty():return
-	var clearing:=Rect2(p+Vector2.ONE*s*.045,Vector2.ONE*s*.91)
-	draw_rect(clearing,Color("#81955b"))
-	if central or kinds.size()>4:
-		draw_rect(Rect2(p+Vector2(s*.43,s*.04),Vector2(s*.14,s*.92)),Color("#b19d77"))
-		draw_rect(Rect2(p+Vector2(s*.04,s*.43),Vector2(s*.92,s*.14)),Color("#b19d77"))
-	var slots:=[Vector2(.25,.25),Vector2(.73,.25),Vector2(.25,.73),Vector2(.73,.73),Vector2(.49,.14),Vector2(.49,.86),Vector2(.13,.49),Vector2(.85,.49),Vector2(.28,.46),Vector2(.71,.46),Vector2(.12,.14),Vector2(.85,.85)]
-	var unit:=s*.45 if kinds.size()<=4 else s*.30
-	if kinds.size()>=9:unit=s*.255
-	var n:=mini(slots.size(),kinds.size())
-	for index in range(n):
-		var at:Vector2=p+slots[index]*s
-		draw_texture_rect(_sprite(kinds[index],col),Rect2(at-Vector2.ONE*unit*.5,Vector2.ONE*unit),false)
-	if walls:
-		draw_rect(clearing,Color("#4e5550"),false,maxf(1.5,s*.07))
-		draw_rect(clearing.grow(-s*.025),Color("#c0bda0"),false,maxf(1,s*.026))
+func _draw_settlements(o:Vector2,s:float)->void:
+	if plan.is_empty():return
+	# Soft, irregular clearings around each individual building preserve the surrounding landscape.
+	for tile in plan.used_tiles:
+		var p:=o+Vector2(sim.pos(tile))*s
+		if _visible(p,s):city_blocks[tile]=plan.used_tiles[tile]
+	if s>=18:
+		for site in plan.sites.values():
+			var base:=o+Vector2(sim.pos(site.tile))*s
+			var center:=base+Vector2(site.point)*s
+			if not _visible(center,s):continue
+			var radius:float=site.size*s*.59
+			var land:=Color("#91a66a") if sim.terrain[site.tile]==2 else Color("#8da767")
+			var points:=PackedVector2Array()
+			for k in range(12):
+				var angle:=TAU*k/12.0
+				var variegation:=.87+float((site.tile*17+k*19)%13)*.015
+				var v:=center+Vector2(cos(angle),sin(angle))*radius*variegation
+				points.append(v.clamp(base+Vector2.ONE*s*.025,base+Vector2.ONE*s*.975))
+			draw_colored_polygon(points,Color(land,.96))
+	# Thin dirt paths follow the stored connected route. No rectangular grid covering every tile.
+	for road in plan.roads:
+		var a:=o+(Vector2(sim.pos(road[0]))+Vector2(.5,.5))*s
+		var b:=o+(Vector2(sim.pos(road[1]))+Vector2(.5,.5))*s
+		if not _visible(a,s) and not _visible(b,s):continue
+		draw_line(a,b,Color("#776947"),maxf(1.1,s*.065))
+		draw_line(a,b,Color("#b9a071"),maxf(1.0,s*.046))
+	var ordered:Array=plan.sites.values()
+	ordered.sort_custom(func(a,b):return (Vector2(sim.pos(a.tile))+Vector2(a.point)).y<(Vector2(sim.pos(b.tile))+Vector2(b.point)).y)
+	for site in ordered:
+		var c:Dictionary=sim.cities[site.cid]
+		if not sim.realms.has(c.realm):continue
+		var base:=o+Vector2(sim.pos(site.tile))*s
+		var at:=base+Vector2(site.point)*s
+		if not _visible(at,s):continue
+		var unit:float=site.size*s
+		var rr:=Rect2(at-Vector2.ONE*unit*.5,Vector2.ONE*unit)
+		if s>=15:
+			var entrance:=base+Vector2(site.entry)*s
+			var center:=base+Vector2(.5,.5)*s
+			draw_line(center,entrance,Color("#aa9366"),maxf(1.0,s*.038))
+		draw_texture_rect(_sprite(site.kind,Color(sim.realms[c.realm].color)),rr,false)
+		hit_sites[site.id]=rr
+	# Existing fortifications become walls with open entrances, not extra accounting plots.
+	for cid in sim.cities:
+		var c:Dictionary=sim.cities[cid]
+		if c.buildings.get("Muralhas",0)>0 and s>=22:
+			var base:=o+Vector2(sim.pos(c.tile))*s
+			if _visible(base,s):
+				for edge in [Vector2(.05,.05),Vector2(.05,.95)]:
+					draw_line(base+edge*s,base+(edge+Vector2(.34,0))*s,Color("#b6b5a1"),maxf(2,s*.045))
+					draw_line(base+(edge+Vector2(.56,0))*s,base+(edge+Vector2(.9,0))*s,Color("#b6b5a1"),maxf(2,s*.045))
+				for edge in [Vector2(.05,.05),Vector2(.95,.05)]:
+					draw_line(base+edge*s,base+(edge+Vector2(0,.34))*s,Color("#a4a795"),maxf(2,s*.045))
+					draw_line(base+(edge+Vector2(0,.56))*s,base+(edge+Vector2(0,.9))*s,Color("#a4a795"),maxf(2,s*.045))
+				for corner in [Vector2(.05,.05),Vector2(.95,.05),Vector2(.05,.95),Vector2(.95,.95)]:
+					draw_rect(Rect2(base+corner*s-Vector2.ONE*s*.035,Vector2.ONE*s*.07),Color("#69776d"))
+	# Capital banners stay small compared to the buildings.
+	for cid in sim.cities:
+		var c:Dictionary=sim.cities[cid]
+		if not sim.realms.has(c.realm) or c.tile!=sim.realms[c.realm].capital or s<24:continue
+		var a:=o+(Vector2(sim.pos(c.tile))+Vector2(.87,.10))*s
+		if not _visible(a,s):continue
+		var col:=Color(sim.realms[c.realm].color)
+		draw_line(a,a+Vector2(0,s*.18),Color("#725939"),maxf(1,s*.016))
+		draw_colored_polygon(PackedVector2Array([a,a+Vector2(s*.14,s*.01),a+Vector2(s*.10,s*.07),a+Vector2(0,s*.09)]),col.lightened(.12))
+
+func _route_point(route:PackedVector2Array,distance:float)->Vector2:
+	if route.is_empty():return Vector2.ZERO
+	var remain:=maxf(0,distance)
+	for i in range(1,route.size()):
+		var step:=route[i-1].distance_to(route[i])
+		if step<.001:continue
+		if remain<=step:return route[i-1].lerp(route[i],remain/step)
+		remain-=step
+	return route[-1]
+
+func routine_for(pid:int)->Dictionary:
+	if sim==null or not sim.people.has(pid):return {"position":Vector2.ZERO,"activity":"—","phase":"—","frame":0}
+	var person:Dictionary=sim.people[pid]
+	if plan.is_empty():plan=sim.get_settlements()
+	var ass:Dictionary=plan.get("assignments",{}).get(pid,{})
+	if ass.is_empty() or person.army>0:
+		return {"position":Vector2(sim.pos(person.tile))+Vector2(.5,.5),"activity":person.activity,"phase":"—","frame":0}
+	var home:=Vector2(sim.pos(ass.home_tile))+Vector2(ass.home_local)
+	var work:=Vector2(sim.pos(ass.work_tile))+Vector2(ass.work_local)
+	var distance:float=ass.distance
+	var commute:=maxf(3.8,distance/.37)
+	var home_time:=8.0
+	var work_time:=22.0
+	var cycle:=home_time+commute*2+work_time
+	# Each person has a staggered timetable; walking speed does not scale with world fast-forward.
+	var phase:=fposmod(routine_clock+float((pid*17)%13)*.51,cycle)
+	var position:=home
+	var activity:="Em casa"
+	var state:="Casa"
+	var frame:=0
+	if person.job in ["Criança","Ancião"]:
+		position=home+Vector2(sin(routine_clock*.42+pid)*.035,cos(routine_clock*.33+pid)*.025)
+		activity="Brincando perto de casa" if person.job=="Criança" else "Convivendo com a família"
+		state="Casa"
+	elif phase<home_time:
+		position=home
+	elif phase<home_time+commute:
+		position=_route_point(ass.route,distance*(phase-home_time)/commute)
+		activity="Indo trabalhar";state="Caminho";frame=1+int(routine_clock*3.5)%2
+	elif phase<home_time+commute+work_time:
+		var amp:float=ass.site_size*.10 if ass.kind=="Campos" else .024
+		position=work+Vector2(sin(routine_clock*.54+pid)*amp,cos(routine_clock*.42+pid)*amp*.65)
+		activity=person.activity
+		if ass.kind=="Campos" and person.job=="Agricultor":activity="Cultivando a lavoura"
+		elif person.job=="Lenhador":activity="Cortando e preparando madeira"
+		elif person.job=="Mineiro":activity="Extraindo pedra"
+		elif person.job=="Comerciante":activity="Trabalhando no comércio"
+		elif person.job=="Sacerdote":activity="Cuidando da comunidade"
+		elif person.job=="Soldado":activity="Vigiando o povoado"
+		elif person.job in ["Artesão","Construtor"]:activity="Trabalhando na oficina"
+		if ass.kind=="Moradias" and person.job not in ["Criança","Ancião"]:activity="Ofício no povoado (sem instalação própria)"
+		state="Trabalho";frame=3+int(routine_clock*1.7+pid)%2 if animating else 3
+	else:
+		var progress:float=(phase-home_time-commute-work_time)/commute
+		position=_route_point(ass.route,distance*(1.0-progress))
+		activity="Voltando para casa";state="Caminho";frame=1+int(routine_clock*3.5)%2
+	return {"position":position,"activity":activity,"phase":state,"frame":frame,"assignment":ass}
 
 func _draw_people(o:Vector2,s:float)->void:
-	var rendered:=0
-	var step:=int(fraction*6.0)%2
-	for pid in sim.people:
+	visible_civilians=0;omitted_civilians=0
+	var entries:Array=[]
+	var used:Dictionary={}
+	var nearby:Dictionary={}
+	var unit:=clampf(s*.17,7.0,44.0)
+	var max_density:=2 if s<25 else 5 if s<55 else 9
+	var min_dist:=maxf(3.0,unit*.58)
+	# The selected citizen is always visible even when a crowded legacy save is opened.
+	var ids:Array=sim.people.keys()
+	if selected_person in ids:ids.erase(selected_person);ids.push_front(selected_person)
+	for pid in ids:
 		var p:Dictionary=sim.people[pid]
 		if not p.alive or p.army!=0 or not sim.realms.has(p.realm):continue
-		if s<16 and pid%5!=0 and pid!=selected_person:continue
-		if s<25 and pid%2!=0 and pid!=selected_person:continue
-		var shift:=Vector2(((pid*37)%83)/100.0+.08,((pid*61)%83)/100.0+.08)
-		var pos:=Vector2(sim.pos(p.previous)).lerp(Vector2(sim.pos(p.tile)),fraction)
-		var at:=o+(pos+shift)*s
+		var state:=routine_for(pid)
+		var world_pos:Vector2=state.position
+		var at:=o+world_pos*s
 		if not _visible(at):continue
-		if rendered>1800 and pid!=selected_person:continue
-		rendered+=1
+		var tile:=Vector2i(world_pos.floor())
+		var cell:=Vector2i((at/min_dist).floor())
+		var blocked:=false
+		for dx in range(-1,2):
+			for dy in range(-1,2):
+				var k:=cell+Vector2i(dx,dy)
+				if nearby.has(k) and nearby[k].distance_to(at)<min_dist:blocked=true
+		if pid!=selected_person and (used.get(tile,0)>=max_density or blocked):
+			omitted_civilians+=1
+			continue
+		used[tile]=int(used.get(tile,0))+1;nearby[cell]=at
+		entries.append({"pid":pid,"at":at,"person":p,"frame":state.frame})
+	entries.sort_custom(func(a,b):return a.at.y<b.at.y)
+	for e in entries:
+		var pid:int=e.pid;var p:Dictionary=e.person;var at:Vector2=e.at
 		var c:=Color(sim.realms[p.realm].color)
-		if s<18:
-			draw_circle(at+Vector2(0,1),1.55,Color("#23352f"))
-			draw_circle(at,1.1,c.lightened(.25))
+		if s<22:
+			draw_circle(at+Vector2(0,1),1.8,Color("#334232"))
+			draw_circle(at,1.25,c.lightened(.20))
 		else:
-			var unit:=clampf(s*.23,6.0,29.0)
-			var phase:=step if p.previous!=p.tile and fraction<.99 else 0
-			var tex:=_sprite("pessoa",c,p.job,phase,pid%4,p.age<15*12)
-			draw_texture_rect(tex,Rect2(at-Vector2(unit*.5,unit*.82),Vector2.ONE*unit),false)
-			if pid==selected_person:
-				draw_arc(at-Vector2(0,unit*.26),unit*.57,0,TAU,24,GOLD,1.7,true)
-		hit_people[pid]=at
+			var tex:=_sprite("pessoa",c,p.job,e.frame,pid%4,p.age<15*12)
+			draw_texture_rect(tex,Rect2(at-Vector2(unit*.5,unit*.87),Vector2.ONE*unit),false)
+			if pid==selected_person:draw_arc(at-Vector2(0,unit*.30),unit*.53,0,TAU,28,GOLD,1.7,true)
+		hit_people[pid]=at;visible_civilians+=1
 
 func _draw_armies(o:Vector2,s:float)->void:
 	for aid in sim.armies:
@@ -332,6 +436,8 @@ func _draw_hover(o:Vector2,s:float)->void:
 func _draw_hud(s:float)->void:
 	var tag:="MODO FUNDAÇÃO" if founding else layer.to_upper()
 	var txt:="%s   ·   %.0f%%"%[tag,zoom*100]
+	if show_people and s<13:txt+="   ·   Aproxime para ver moradores"
+	elif show_people and omitted_civilians>0:txt+="   ·   %d visíveis, %d ocultos por lotação"%[visible_civilians,omitted_civilians]
 	var w:=font.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
 	draw_rect(Rect2(10,10,w+18,27),Color("#172b29e8"))
 	draw_rect(Rect2(10,10,w+18,27),Color("#66766a"),false,1)
@@ -364,7 +470,7 @@ func _nearest(points:Dictionary,at:Vector2,limit:float)->int:
 func _hover(at:Vector2)->void:
 	if sim==null:return
 	var p:=Vector2i(((at-origin())/tile_size()).floor())
-	if p==hover_tile:return
+	if p==hover_tile and tile_size()<25:return
 	hover_tile=p
 	if not sim.valid(p):
 		hover_changed.emit("Roda: aproximar  •  Botão direito: mover  •  Clique: inspecionar")
@@ -383,6 +489,11 @@ func _hover(at:Vector2)->void:
 	if city_blocks.has(i):
 		var cid:int=city_blocks[i]
 		if sim.cities.has(cid):extra+="  •  "+str(sim.cities[cid].name)
+	for key in hit_sites:
+		if hit_sites[key].has_point(at) and plan.sites.has(key):
+			var site:Dictionary=plan.sites[key]
+			extra+="  •  "+("Lavoura" if site.kind=="Campos" else str(site.kind))
+			break
 	if founding:extra+="  •  Clique para fundar"
 	hover_changed.emit("%s  •  %s  •  %d, %d%s"%[name,terrain_name,p.x,p.y,extra])
 	queue_redraw()
@@ -420,6 +531,9 @@ func _gui_input(event:InputEvent)->void:
 			if tile_size()>=18 and not event.shift_pressed:
 				var pid:=_nearest(hit_people,event.position,maxf(4,tile_size()*.12))
 				if pid>0:person_selected.emit(pid);return
+			for key in hit_sites:
+				if hit_sites[key].has_point(event.position):
+					site_selected.emit(key);return
 			if c>0:city_selected.emit(c);return
 			var owner:int=sim.owners[sim.index(p)]
 			if owner>0:realm_selected.emit(owner)

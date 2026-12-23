@@ -10,8 +10,11 @@ const IDEOLOGIES := ["Tradicionalismo","Liberalismo","Socialismo","Nacionalismo"
 const FAITHS := ["Cristianismo","Islamismo","Politeísmo","Nenhuma","Personalizada"]
 const STANCES := ["Pacifista","Defensiva","Militarista","Expansionista"]
 const R = preload("res://scripts/society_rules.gd")
-const MAX_LIVE := 2400
-const MAX_REALM := 650
+const MAX_LIVE := 1200
+const MAX_REALM := 240
+const DEFAULT_FOUNDERS := 14
+const MAX_FOUNDERS := 80
+const LAYOUT=preload("res://scripts/settlement_layout.gd")
 var rng := RandomNumberGenerator.new()
 var seed_value := 42
 var month := 0
@@ -30,6 +33,21 @@ var next_city := 1
 var next_clan := 1
 var next_army := 1
 var controlled_id := 0
+var settlement_dirty:=true
+var settlement_plan:Dictionary={}
+
+func _init()->void:
+	changed.connect(_invalidate_settlements)
+
+func _invalidate_settlements()->void:
+	settlement_dirty=true
+
+func get_settlements()->Dictionary:
+	if settlement_dirty:
+		settlement_plan=LAYOUT.build(self)
+		settlement_dirty=false
+	return settlement_plan
+
 
 func generate(world_seed: int=42) -> void:
 	seed_value=world_seed
@@ -102,7 +120,7 @@ func create_realm(p:Vector2i,spec:Dictionary)->int:
 	if not valid(p):return 0
 	var i:=index(p)
 	if not habitable(i) or owners[i]!=0 or live_count()>=MAX_LIVE:return 0
-	var n:=mini(clampi(int(spec.get("population",36)),5,200),MAX_LIVE-live_count())
+	var n:=mini(clampi(int(spec.get("population",DEFAULT_FOUNDERS)),5,MAX_FOUNDERS),MAX_LIVE-live_count())
 	var id:=make_realm(str(spec.get("name","")),spec,i)
 	var r:Dictionary=realms[id]
 	claim(id,i)
@@ -116,24 +134,34 @@ func create_realm(p:Vector2i,spec:Dictionary)->int:
 	for k in range(n):
 		var clan_id:int=families[k%families.size()]
 		var a:=rng.randi_range(0,59)*12 if k>4 else rng.randi_range(20,43)*12
-		spawn_person(id,city_id,clan_id,a,0,0)
+		var pid:=spawn_person(id,city_id,clan_id,a,0,0)
+		if k in [0,1]:people[pid].job="Agricultor"
+		elif k==2:people[pid].job="Lenhador"
 	r.leader=choose_leader(id)
 	var c:Dictionary=cities[city_id]
-	c.buildings["Moradias"]=maxi(2,ceili(n/6.0))
-	c.buildings["Campos"]=maxi(2,ceili(n/9.0))
+	c.buildings["Moradias"]=maxi(2,ceili(n/4.0))
+	c.buildings["Campos"]=maxi(1,ceili(n/8.0))
 	c.buildings["Serraria"]=1
 	recount(id)
 	add_event("Fundação","%s foi fundado"%r.name,"%d colonos; %s, %s, religião oficial %s. A população mantém crenças próprias."%[n,r.government,r.economy,r.religion],[id])
 	for other in realms.keys():
 		if other!=id:relation(id,other)
 	changed.emit()
+	var plan:=get_settlements()
+	for pid in r.people:
+		var assignment:Dictionary=plan.assignments.get(pid,{})
+		if not assignment.is_empty():
+			people[pid].tile=assignment.home_tile
+			people[pid].previous=assignment.home_tile
 	return id
 
 func claim(id:int,i:int)->void:
+	settlement_dirty=true
 	owners[i]=id
 	if not realms[id].tiles.has(i):realms[id].tiles.append(i)
 
 func add_city(id:int,tile:int,label:String)->int:
+	settlement_dirty=true
 	var cid:=next_city
 	next_city+=1
 	var b:Dictionary={}
@@ -152,6 +180,7 @@ func add_clan(origin:int)->int:
 	return cid
 
 func spawn_person(rid:int,cid:int,clan_id:int,age:int,parent_a:int,parent_b:int)->int:
+	settlement_dirty=true
 	var id:=next_person
 	next_person+=1
 	var r:Dictionary=realms[rid]
@@ -232,10 +261,10 @@ func recount(id:int)->void:
 
 func demo()->void:
 	var specs:Array=[
-		{"name":"Valória","government":"Monarquia","economy":"Mista","ideology":"Tradicionalismo","religion":"Cristianismo","stance":"Defensiva","population":48},
-		{"name":"Irídia","government":"República","economy":"Mercado privado","ideology":"Liberalismo","religion":"Nenhuma","stance":"Expansionista","population":44},
-		{"name":"Auren","government":"Democracia","economy":"Planejada coletiva","ideology":"Socialismo","religion":"Politeísmo","stance":"Pacifista","population":40},
-		{"name":"Montara","government":"Governo militar","economy":"Mista","ideology":"Autoritarismo","religion":"Cristianismo","stance":"Militarista","population":46}]
+		{"name":"Valória","government":"Monarquia","economy":"Mista","ideology":"Tradicionalismo","religion":"Cristianismo","stance":"Defensiva","population":16},
+		{"name":"Irídia","government":"República","economy":"Mercado privado","ideology":"Liberalismo","religion":"Nenhuma","stance":"Expansionista","population":14},
+		{"name":"Auren","government":"Democracia","economy":"Planejada coletiva","ideology":"Socialismo","religion":"Politeísmo","stance":"Pacifista","population":15},
+		{"name":"Montara","government":"Governo militar","economy":"Mista","ideology":"Autoritarismo","religion":"Cristianismo","stance":"Militarista","population":15}]
 	for spec in specs:
 		var spots:Array=[]
 		for i in range(terrain.size()):
@@ -248,6 +277,7 @@ func demo()->void:
 			create_realm(pos(spots[rng.randi_range(0,spots.size()-1)]),spec)
 
 func tick()->void:
+	get_settlements()
 	month+=1
 	for id in realms.keys():
 		if not realms.has(id) or realms[id].people.is_empty():continue
@@ -255,7 +285,7 @@ func tick()->void:
 		economy_cycle(id)
 		society_cycle(id)
 		recount(id)
-		if month%2==0 and realms[id].food>realms[id].population*0.8 and realms[id].wood>=4 and realms[id].stability>30:expand(id)
+		if month%3==0 and realms[id].food>realms[id].population*0.8 and realms[id].wood>=4 and realms[id].stability>30:expand(id)
 		if month%(3 if realms[id].policy=="Infraestrutura" else 6)==0:develop_cities(id)
 	diplomacy_cycle()
 	war_cycle()
@@ -279,7 +309,7 @@ func people_cycle(id:int)->void:
 	for pid in r.people.duplicate():
 		var p:Dictionary=people[pid]
 		p.age+=1
-		if p.age==15*12 or (p.age>=15*12 and p.army==0 and (month+pid)%18==0):
+		if p.age==15*12 or (p.age==67*12+1 and p.army==0) or (p.age>=15*12 and p.army==0 and (month+pid)%48==0 and (r.food<r.population*1.1 or rng.randf()<0.22)):
 			var job:=choose_job(p)
 			if job!=p.job:
 				p.job=job
@@ -313,7 +343,7 @@ func people_cycle(id:int)->void:
 			p.ideology=r.ideology
 			memory(p,"Passou a apoiar a ideologia predominante.")
 		if p.age>=18*12 and p.age<64*12 and p.spouse==0 and (month+pid)%6==0:try_marry(p)
-		if p.spouse>pid and people.has(p.spouse) and people[p.spouse].alive and people[p.spouse].realm==id and p.city==people[p.spouse].city and p.age>=18*12 and p.age<=44*12 and people[p.spouse].age<=48*12 and month-p.last_birth>=28 and month-people[p.spouse].last_birth>=28 and p.mood>55 and r.food>r.population*1.4 and rng.randf()<0.055:
+		if p.spouse>pid and people.has(p.spouse) and people[p.spouse].alive and people[p.spouse].realm==id and p.city==people[p.spouse].city and p.age>=18*12 and p.age<=44*12 and people[p.spouse].age<=48*12 and month-p.last_birth>=40 and month-people[p.spouse].last_birth>=40 and p.mood>55 and r.food>r.population*1.4 and cities[p.city].people.size()<cities[p.city].buildings["Moradias"]*5 and rng.randf()<0.024:
 			births.append([pid,p.spouse])
 	for pid in deaths:kill_person(pid,"Idade ou saúde debilitada")
 	for pair in births:
@@ -321,6 +351,7 @@ func people_cycle(id:int)->void:
 		if not people[pair[0]].alive or not people[pair[1]].alive:continue
 		var p:Dictionary=people[pair[0]]
 		var q:Dictionary=people[pair[1]]
+		if cities[p.city].people.size()>=cities[p.city].buildings["Moradias"]*5:continue
 		p.last_birth=month;q.last_birth=month
 		var child:=spawn_person(id,p.city,p.clan,0,p.id,q.id)
 		add_event("Família","Nasceu "+people[child].name,"Família com estabilidade, recursos e vínculo entre os pais.",[id],[child,p.id,q.id])
@@ -333,26 +364,18 @@ func people_cycle(id:int)->void:
 	recount(id)
 
 func work_and_move(p:Dictionary)->void:
-	var r:Dictionary=realms[p.realm]
 	var c:Dictionary=cities[p.city]
-	var target:int=c.tile
-	var opts:Array=[]
-	for i in adjacent(c.tile):
-		if owners[i]==p.realm and habitable(i):opts.append(i)
-	if p.job in ["Agricultor","Lenhador","Mineiro"] and not opts.is_empty():
-		var fav:=2 if p.job=="Lenhador" else 1
-		var preferred:=opts.filter(func(x):return terrain[x]==fav)
-		if not preferred.is_empty():opts=preferred
-		target=opts[(p.id+month)%opts.size()]
-	elif p.job in ["Comerciante","Artesão","Construtor"] and not opts.is_empty():
-		target=opts[(p.id+month)%opts.size()]
+	var assigned:Dictionary=settlement_plan.get("assignments",{}).get(p.id,{})
+	var target:int=assigned.get("work_tile",c.tile)
+	if p.job in ["Criança","Ancião"]:target=assigned.get("home_tile",c.tile)
+	if target<0 or target>=owners.size() or owners[target]!=p.realm:target=c.tile
 	p.previous=p.tile
-	# Individual movement is one adjacent owned tile toward the job, home or another building.
-	if owners[p.tile]!=p.realm:p.tile=c.tile
-	elif target!=p.tile:
-		var options:=adjacent(p.tile).filter(func(x):return owners[x]==p.realm and habitable(x))
-		options.sort_custom(func(a,b):return pos(a).distance_squared_to(pos(target))<pos(b).distance_squared_to(pos(target)))
-		if not options.is_empty() and pos(options[0]).distance_squared_to(pos(target))<pos(p.tile).distance_squared_to(pos(target)):p.tile=options[0]
+	# Stable place of employment, changing with the town's actual buildings and job.
+	if p.tile<0 or p.tile>=owners.size() or owners[p.tile]!=p.realm:
+		p.tile=assigned.get("home_tile",c.tile)
+	if p.tile!=target:
+		var next:=path_step(p.tile,target,p.realm)
+		if next>=0 and owners[next]==p.realm:p.tile=next
 	var acts:Dictionary={"Agricultor":"Cultivando alimentos","Lenhador":"Coletando madeira","Mineiro":"Extraindo pedra","Construtor":"Erguendo construções","Comerciante":"Negociando produtos","Sacerdote":"Auxiliando a comunidade","Soldado":"Protegendo a cidade","Artesão":"Fabricando ferramentas","Criança":"Aprendendo e brincando","Ancião":"Convivendo com a família"}
 	p.activity=acts.get(p.job,"Descansando") if p.tile==target else "Caminhando para "+str(p.job).to_lower()
 
@@ -420,7 +443,13 @@ func economy_cycle(id:int)->void:
 	for pid in r.people:
 		var p:Dictionary=people[pid]
 		if p.army>0:continue
-		workers[p.job]=float(workers.get(p.job,0.0))+p.skill*(1.0-p.hunger/150.0)
+		# Built workplaces improve what real residents can produce. Informal labor
+		# remains possible while a settlement is developing an installation.
+		var assignment:Dictionary=settlement_plan.get("assignments",{}).get(pid,{})
+		var expected:String=LAYOUT.JOB_SITE.get(p.job,"")
+		var facility:=1.0
+		if not assignment.is_empty() and not expected.is_empty() and assignment.get("kind","")!=expected:facility=.72
+		workers[p.job]=float(workers.get(p.job,0.0))+p.skill*(1.0-p.hunger/150.0)*facility
 	for cid in r.cities:
 		var c:Dictionary=cities[cid]
 		fields+=int(c.buildings["Campos"])
@@ -469,15 +498,15 @@ func develop_cities(id:int)->void:
 		var pop:int=c.people.size()
 		var b:Dictionary=c.buildings
 		var plan:Array=[]
-		if b["Moradias"]*6<pop:plan.append(["Moradias",10.0,0.0])
+		if b["Moradias"]*4<pop:plan.append(["Moradias",10.0,0.0])
 		if r.last_food<pop*0.10 or b["Campos"]<ceili(pop/16.0):plan.append(["Campos",5.0,0.0])
 		if b["Serraria"]<1:plan.append(["Serraria",9.0,0.0])
-		if b["Mina"]<1 and pop>=30:plan.append(["Mina",5.0,5.0])
+		if b["Mina"]<1 and pop>=18:plan.append(["Mina",5.0,5.0])
 		if b["Oficina"]<maxi(1,pop/40):plan.append(["Oficina",9.0,7.0])
 		if b["Mercado"]<maxi(1,pop/45):plan.append(["Mercado",14.0,5.0])
 		if r.religion!="Nenhuma" and b["Templo"]<maxi(1,pop/75):plan.append(["Templo",12.0,8.0])
 		if R.political_model(r).military>0.10 and b["Quartel"]<1:plan.append(["Quartel",12.0,7.0])
-		if pop>60 and b["Muralhas"]<1:plan.append(["Muralhas",5.0,20.0])
+		if pop>45 and b["Muralhas"]<1:plan.append(["Muralhas",5.0,20.0])
 		if plan.is_empty():continue
 		for p in plan:
 			if r.wood>=p[1] and r.stone>=p[2]:
@@ -485,7 +514,7 @@ func develop_cities(id:int)->void:
 				b[p[0]]+=1
 				add_event("Construção",c.name+" concluiu "+str(p[0]),"Demanda da população, recursos disponíveis e planejamento de "+r.name+".",[id])
 				break
-	if r.people.size()>=maxi(65,r.cities.size()*66) and r.tiles.size()>=r.cities.size()*10 and r.wood>=24 and r.food>=r.population*1.4:
+	if r.people.size()>=maxi(30,r.cities.size()*32) and r.tiles.size()>=r.cities.size()*7 and r.wood>=24 and r.food>=r.population*1.4:
 		var candidates:Array=[]
 		for i in r.tiles:
 			var distance:=1000.0
@@ -496,16 +525,24 @@ func develop_cities(id:int)->void:
 			var city:=add_city(id,i,"%s %s"%[r.name,["do Norte","do Sul","Nova","do Vale","do Monte"][r.cities.size()%5]])
 			r.wood-=24
 			var moved:=0
-			var ordered:Array=r.people.duplicate()
+			var origin_city:int=r.cities[0]
+			for existing in r.cities:
+				if existing!=city and cities[existing].people.size()>cities[origin_city].people.size():origin_city=existing
+			var ordered:Array=cities[origin_city].people.duplicate()
 			ordered.sort_custom(func(a,b):return people[a].mood<people[b].mood)
 			for pid in ordered:
-				if moved>=mini(22,int(r.population*0.24)):break
+				if moved>=mini(12,maxi(5,int(r.population*0.23))):break
 				var p:Dictionary=people[pid]
-				if p.army>0 or p.id==r.leader:continue
+				if p.army>0 or p.id==r.leader or p.city==city or p.age<18*12:continue
 				move_person(pid,id,city)
 				moved+=1
 				if p.spouse>0 and people[p.spouse].alive and people[p.spouse].realm==id and people[p.spouse].city!=city and people[p.spouse].army==0:
 					move_person(p.spouse,id,city);moved+=1
+				for child in p.children:
+					if people.has(child) and people[child].alive and people[child].age<18*12 and people[child].city==origin_city and people[child].army==0:
+						move_person(child,id,city);moved+=1
+			cities[city].buildings["Moradias"]=maxi(2,ceili(moved/4.0))
+			cities[city].buildings["Campos"]=maxi(1,ceili(moved/8.0))
 			add_event("Colonização",cities[city].name+" surgiu","A população cresceu e %d habitantes migraram para um novo assentamento."%moved,[id])
 	recount(id)
 
@@ -527,6 +564,7 @@ func expand(id:int)->bool:
 	return true
 
 func move_person(pid:int,new_realm:int,new_city:int)->void:
+	settlement_dirty=true
 	var p:Dictionary=people[pid]
 	if not p.alive:return
 	if realms.has(p.realm):realms[p.realm].people.erase(pid)
@@ -764,6 +802,7 @@ func battle_losses(aid:int,n:int)->void:
 	if armies[aid].soldiers.is_empty():dissolve_army(aid)
 
 func transfer_tile(tile:int,to:int,from:int)->void:
+	settlement_dirty=true
 	if not realms.has(to) or not realms.has(from) or owners[tile]!=from:return
 	var old:Dictionary=realms[from]
 	var new:Dictionary=realms[to]
@@ -970,6 +1009,7 @@ func set_profile(id:int,spec:Dictionary)->void:
 	changed.emit()
 
 func save_to(path:String)->Error:
+	get_settlements()
 	var f:=FileAccess.open(path,FileAccess.WRITE)
 	if f==null:return FileAccess.get_open_error()
 	f.store_var({"version":2,"seed":seed_value,"month":month,"terrain":terrain,"owners":owners,"realms":realms,"people":people,"cities":cities,"clans":clans,"relations":relations,"armies":armies,"chronicle":chronicle,"next_id":next_id,"next_person":next_person,"next_city":next_city,"next_clan":next_clan,"next_army":next_army,"controlled_id":controlled_id,"rng_state":rng.state})

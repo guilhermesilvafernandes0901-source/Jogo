@@ -41,6 +41,6 @@ static func political_model(r: Dictionary) -> Dictionary:
 		"Expansionista": military+=0.16
 	return {"centralization":clampf(central,0.0,1.0),"rights":clampf(rights,0.0,1.0),"military":clampf(military,0.025,0.38)}
 static func level(population: int, infrastructure: int) -> String:
-	if population>=140 and infrastructure>=10:return "Cidade"
-	if population>=65 and infrastructure>=6:return "Vila"
+	if population>=75 and infrastructure>=8:return "Cidade"
+	if population>=30 and infrastructure>=4:return "Vila"
 	return "Aldeia"

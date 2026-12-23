@@ -13,9 +13,9 @@ func inside(game:Control,child:Control)->bool:
 	var rect:=child.get_global_rect()
 	return game.get_global_rect().grow(1).encloses(rect)
 
-func click_map(game:Control,at:Vector2,ctrl:bool=false)->void:
+func click_map(game:Control,at:Vector2,ctrl:bool=false,shift:bool=false)->void:
 	var e:=InputEventMouseButton.new()
-	e.button_index=MOUSE_BUTTON_LEFT;e.pressed=true;e.position=at;e.ctrl_pressed=ctrl
+	e.button_index=MOUSE_BUTTON_LEFT;e.pressed=true;e.position=at;e.ctrl_pressed=ctrl;e.shift_pressed=shift
 	game.map._gui_input(e)
 
 func run()->void:
@@ -30,8 +30,11 @@ func run()->void:
 	check(game.world_stats.people.text==str(game.sim.live_count()),"indicadores mundiais")
 	check(game.realm_stats.population.text==str(game.sim.realms[game.selected].population),"indicadores do reino")
 	check(game.map.size.x>=800 and game.map.size.y>=370,"área do mapa em 1280x800")
-	check(inside(game,game.inspector_panel) and inside(game,game.map) and inside(game,game.event_log),"limites de viewport")
-	check(game.map.hit_cities.size()==4 and game.map.map_tex!=null,"mapa renderizado")
+	check(inside(game,game.inspector_panel) and inside(game,game.map),"limites de viewport")
+	check(game.map.zoom>=7 and game.map.hit_sites.size()>0 and game.map.map_tex!=null,"povoado detalhado no início")
+	game.map.reset_camera()
+	for i in range(3):await process_frame
+	check(game.map.hit_cities.size()==4,"vista geral dos quatro reinos")
 	var before:Vector2=game.map.size
 	game.focus_button.pressed.emit()
 	for i in range(4):await process_frame
@@ -39,12 +42,13 @@ func run()->void:
 	game.focus_button.pressed.emit()
 	await process_frame
 	check(game.inspector_column.visible and game.chronicle_panel.visible,"restaurar painéis")
-	game.chronicle_toggle.pressed.emit()
-	await process_frame
-	check(not game.event_log.visible,"recolher crônica")
+	check(not game.event_log.visible,"crônica começa recolhida")
 	game.chronicle_toggle.pressed.emit()
 	await process_frame
 	check(game.event_log.visible,"expandir crônica")
+	game.chronicle_toggle.pressed.emit()
+	await process_frame
+	check(not game.event_log.visible,"recolher crônica")
 	game.mode.pressed.emit()
 	await process_frame
 	check(game.sim.controlled_id==game.selected,"assumir governo")
@@ -81,6 +85,24 @@ func run()->void:
 		click_map(game,game.map.hit_people[pid])
 		await process_frame
 		check(game.tabs.current_tab==1 and game.sim.people.has(game.person_id),"clique inspeciona habitante")
+	var field_key:=""
+	for key in game.map.hit_sites:
+		if game.map.plan.sites[key].kind=="Campos":field_key=key;break
+	check(not field_key.is_empty(),"fazenda visível")
+	if not field_key.is_empty():
+		var rr:Rect2=game.map.hit_sites[field_key]
+		click_map(game,rr.get_center(),false,true)
+		await process_frame
+		check(game.selected_site==field_key and "Trabalhadores" in game.city_info.text,"inspeção de lavoura e trabalhadores")
+	# Clock's movement is independent of the simulated month speed and freezes on pause.
+	var clock:float=game.map.routine_clock
+	game._set_running(true)
+	await create_timer(.14).timeout
+	check(game.map.routine_clock>clock,"rotinas avançam ao rodar")
+	game._set_running(false)
+	clock=game.map.routine_clock
+	await create_timer(.10).timeout
+	check(is_equal_approx(clock,game.map.routine_clock),"rotinas pausadas")
 	for layer in ["Política","Terreno","Religião","Ideologia","Estabilidade"]:
 		game.map.layer=layer;game.map.queue_redraw()
 		await process_frame
@@ -132,6 +154,26 @@ func run()->void:
 	game.sim.generate(93);game.selected=0;game.refresh()
 	await process_frame
 	check(game.world_stats.realms.text=="0" and game.identity_title.text=="Nenhum reino","estado vazio")
+	# Emulate an older cramped save like the user's screenshot: preserve the roster
+	# while preventing a single tile from showing a crowd of hundreds.
+	game.sim.terrain.fill(1)
+	var legacy_id:int=game.sim.create_realm(Vector2i(30,20),{"name":"Reino antigo","population":80})
+	var legacy_city:int=game.sim.realms[legacy_id].cities[0]
+	var legacy_clan:int=game.sim.people[game.sim.realms[legacy_id].people[0]].clan
+	while game.sim.realms[legacy_id].people.size()<564:
+		game.sim.spawn_person(legacy_id,legacy_city,legacy_clan,25*12,0,0)
+	game.sim.recount(legacy_id)
+	game.select_realm(legacy_id)
+	game.map.zoom=15.0;game.map.center_at(game.sim.realms[legacy_id].capital);game.refresh()
+	for i in range(5):await process_frame
+	check(game.sim.live_count()==564,"salvamento legado preservado")
+	check(game.map.omitted_civilians>400,"concentração antiga tem limite visual")
+	var density:Dictionary={}
+	for legacy_pid in game.map.hit_people:
+		var tile:=Vector2i(((game.map.hit_people[legacy_pid]-game.map.origin())/game.map.tile_size()).floor())
+		density[tile]=int(density.get(tile,0))+1
+	for n in density.values():check(n<=9,"limite de nove pessoas por região")
+	print("Legado renderizado: ",game.map.visible_civilians," visíveis, ",game.map.omitted_civilians," ocultos para evitar sobreposição")
 	game.queue_free()
 	await process_frame
 	print("Teste interface: ",failures," falhas")
