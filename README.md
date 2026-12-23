@@ -1,3 +1,44 @@
+# Genesis — Legado · v0.6 (protótipo jogável)
+
+**Reformulação:** o jogador governa um personagem e sua dinastia em uma comunidade medieval, não observa um mundo de civilizações sem metas. A versão antiga continua no projeto (`main.tscn`) e na ramificação principal v0.5.
+
+## Primeira partida
+
+1. Abra o projeto com Godot 4.8 e pressione **F5**. O senhorio de Vale de Auren começa **pausado** com 28 habitantes, dois soldados, dois campos, sete moradias incluindo o solar e reservas disponíveis. Afonso de Valença é o governante, e Martim é seu herdeiro.
+2. Clique em **Obras → Lavoura** e em terreno livre. A obra reserva madeira/moedas e os construtores avançam a cada dia. Clique na obra para ver seu progresso e estabelecer prioridade. Para outras construções, repita o processo.
+3. Em **Pessoas**, clique nos moradores do mapa ou procure seus nomes, veja famílias, saúde, lealdade, idade, trabalho e faça ordens de ofício. Nomeie um conselheiro, conceda favores, designe herdeiro ou celebre casamentos entre adultos elegíveis.
+4. Construa uma igreja, quartel e ferraria. Recrute soldados reais no painel Guerra (armas necessárias); o treinamento evolui e deixa menos moradores nas atividades produtivas.
+5. **Mapa regional** mostra quatro potências vizinhas, com forças e população maiores. Mande presentes, negocie alimentos e armas, forme alianças e estabeleça novos domínios. Várdena enviará a primeira exigência no dia 12. Recusar inicia uma ameaça anunciada; prepare a defesa ou negocie.
+6. Use Rodar ou +1 dia. Velocidade ajustável de 1× a 4×. O jogo pausa ao perder o foco e em eventos críticos, incluindo falta de comida, sucessão, exigências de tributo e ameaças. A barra de espaço alterna a pausa. Esc cancela a colocação de edifícios.
+7. Salve e carregue pelo menu; o arquivo `user://genesis_legado_v06.dat` é separado dos mundos antigos. O botão Nova pede confirmação.
+
+## O que mudou
+
+- Mapa local de 32 × 25 células com arte procedural 2D original em vista superior inclinada: personagens maiores com roupas por profissão, árvores, rio, caminhos, lavouras sazonais, telhados, interiores estilizados, obras e muralhas. Roda para zoom; arraste com botão direito para mover a câmera. Clique diretamente em um cidadão ou edifício. O modo **Interiores** alterna telhados e visualização interna.
+- Economia diária e estoque real de alimentos, madeira, pedra, tesouro e armas. Produção depende de trabalhadores e instalações; capacidade habitacional limita o crescimento; colheitas variam conforme a estação. A população tem idade e necessidades persistentes, emigração não modelada, novos moradores e nascimentos quando há espaço e alimento. A passagem do tempo foi desenhada em 120 dias por ano de jogo, não como uma equivalência histórica.
+- Construção encomendada de casa, lavoura, serraria, pedreira, armazém, igreja, quartel, ferraria, mercado e muralha. Custos são debitados antes de iniciar; avanços consomem trabalho efetivo. Sobreposição e margem do rio são bloqueadas.
+- Dinastia, sucessão por herdeiro adulto ou membro da família, casamentos, crianças, conselheiro e risco de golpe quando a legitimidade cai. Se um golpe triunfa, o jogador pode continuar com um novo governante. A igreja aumenta satisfação e legitimidade. Tributação e prioridade afetam economia e estabilidade.
+- Diplomacia, comércio, tributos, alianças e ataques anunciados no mapa regional. A expansão requer recursos e preparação militar. Objetivos sugeridos orientam a primeira partida sem uma vitória final obrigatória.
+
+## Limites desta versão
+
+É um primeiro recorte jogável da nova direção. O mapa regional tem regiões fixas e a expansão cria marcadores, ainda não povoados locais independentes. Batalhas são resolvidas por força militar e decisões de conselho, sem combate tático individual. Rotinas de caminhada são representação de casa/trabalho; não há ainda navegação com desvios de obstáculos, colisões físicas nem interiores arquitetônicos completos. Arte é desenhada proceduralmente; não é arte final de produção. Não há simulação integral de propriedade agrária, eleições, regência ou sistemas econômicos históricos nesta nova versão. O modo antigo mantém seus sistemas próprios.
+
+## Verificação
+
+Executar no Godot 4.8:
+
+```sh
+godot --headless --path . --script res://tests/test_legado.gd
+godot --headless --path . --script res://tests/test_legado_ui.gd
+```
+
+Testes cobrem construção, consumo de materiais, sobreposição, treinamento, ameaça e pausa em crise, decisões diplomáticas, sucessão, salvamento, dois anos de simulação inicial e navegação dos painéis. A renderização visual não foi validada em janela gráfica nesta sessão; o Godot foi executado em modo headless.
+
+---
+
+# Histórico da versão anterior (sandbox v0.5)
+
 # Genesis — Mundos e Civilizações · v0.5
 
 Sandbox original de história emergente para um jogador. Observe um mundo autônomo, crie civilizações ou assuma o governo temporariamente. A prioridade é a profundidade da simulação e a compreensão das consequências, com gráficos 2D simples e originais.
