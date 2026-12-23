@@ -1,3 +1,9 @@
+# Genesis Legado v0.8 — A vida no vale
+
+Novo mapa local ampliado, animais, barra de ordens inferior, caça, criação, comércio, clima e objetivos. Consulte [o guia e os testes da v0.8](docs/LEGADO_V08.md). As versões anteriores permanecem em branches e cenas independentes.
+
+---
+
 # Genesis Legado v0.7 — Os dez fundadores
 
 A versão atual inicia com dez adultos e tarefas individuais com transporte físico. Consulte [o guia, testes e limitações da v0.7](docs/LEGADO_V07.md). A v0.6 permanece em seu ramo e em sua cena original.
