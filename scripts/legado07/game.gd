@@ -1,0 +1,313 @@
+extends Control
+const Sim=preload("res://scripts/legado07/sim.gd")
+const MapView=preload("res://scripts/legado07/map.gd")
+const DISPLAY=preload("res://assets/fonts/GenesisDisplay.ttf")
+const BG=Color("#1c2827")
+const PANEL=Color("#263532")
+const GOLD=Color("#d8bc82")
+const TEXT=Color("#eee7d7")
+const MUTED=Color("#aebbb0")
+var sim=Sim.new()
+var map_view
+var sidebar:VBoxContainer
+var sidebar_scroll:ScrollContainer
+var resource_line:HBoxContainer
+var resources:Dictionary={}
+var chronicle:Label
+var objective:Label
+var date_label:Label
+var status:Label
+var alert_label:Label
+var play_button:Button
+var tab_buttons:Dictionary={}
+var world_button:Button
+var village_button:Button
+var current_tab:="Pessoas"
+var chosen_person:=0
+var job_mode:=""
+var chosen_building:=-1
+var chosen_region:=0
+var choice_kind:=""
+var paused:=true
+var elapsed:=0.0
+var speed:=1
+var show_event:=false
+var search_text:=""
+var new_dialog:ConfirmationDialog
+var stage_label:Label
+var save_button:Button
+
+func style(bg:Color,border:Color,rad:=5,pad:=8)->StyleBoxFlat:
+	var s=StyleBoxFlat.new();s.bg_color=bg;s.border_color=border;s.set_border_width_all(1);s.set_corner_radius_all(rad);s.content_margin_left=pad;s.content_margin_right=pad;s.content_margin_top=pad;s.content_margin_bottom=pad;return s
+func _ready()->void:
+	var theme_custom=Theme.new();theme_custom.default_font_size=14
+	theme_custom.set_color("font_color","Label",TEXT);theme_custom.set_color("font_color","Button",TEXT);theme_custom.set_color("font_hover_color","Button",Color.WHITE);theme_custom.set_color("font_pressed_color","Button",Color("#1c2925"));theme_custom.set_color("font_disabled_color","Button",Color("#84938b"));theme_custom.set_color("font_color","OptionButton",TEXT);theme_custom.set_color("font_color","LineEdit",TEXT);theme_custom.set_color("font_placeholder_color","LineEdit",MUTED)
+	for state in ["normal","pressed","hover","focus","disabled"]:
+		var box=style(Color("#344741"),Color("#4e6255"),4,7)
+		if state=="hover":box=style(Color("#44574b"),GOLD,4,7)
+		if state=="pressed":box=style(GOLD,Color("#f0d59e"),4,7)
+		if state=="focus":box=style(Color.TRANSPARENT,GOLD,4,6)
+		if state=="disabled":box=style(Color("#2b3934"),Color("#3d4a40"),4,7)
+		theme_custom.set_stylebox(state,"Button",box);theme_custom.set_stylebox(state,"OptionButton",box)
+	theme_custom.set_stylebox("normal","LineEdit",style(Color("#1f2d29"),Color("#4f6153"),4,7));theme_custom.set_stylebox("focus","LineEdit",style(Color("#24312d"),GOLD,4,7));theme_custom.set_color("font_color","PopupMenu",TEXT);theme_custom.set_stylebox("panel","PopupMenu",style(PANEL,Color("#667969"),3,4));theme_custom.set_stylebox("hover","PopupMenu",style(Color("#4b5b48"),GOLD,3,3))
+	theme_custom.set_stylebox("panel","PanelContainer",style(PANEL,Color("#43574c"),6,12));theme_custom.set_stylebox("panel","Panel",style(PANEL,Color("#43574c"),5,8));theme_custom.set_constant("separation","VBoxContainer",8);theme_custom.set_constant("separation","HBoxContainer",8)
+	theme=theme_custom
+	var backdrop=ColorRect.new();backdrop.color=BG;backdrop.set_anchors_and_offsets_preset(PRESET_FULL_RECT);backdrop.mouse_filter=Control.MOUSE_FILTER_IGNORE;add_child(backdrop)
+	var outer=MarginContainer.new();outer.set_anchors_and_offsets_preset(PRESET_FULL_RECT);outer.add_theme_constant_override("margin_left",16);outer.add_theme_constant_override("margin_right",16);outer.add_theme_constant_override("margin_top",12);outer.add_theme_constant_override("margin_bottom",12);add_child(outer)
+	var layout=VBoxContainer.new();outer.add_child(layout);layout.add_theme_constant_override("separation",9)
+	var header=HBoxContainer.new();layout.add_child(header);header.add_theme_constant_override("separation",11)
+	var brand=VBoxContainer.new();brand.custom_minimum_size.x=205;brand.add_theme_constant_override("separation",0);header.add_child(brand)
+	var t=Label.new();t.text="GENESIS";t.add_theme_font_override("font",DISPLAY);t.add_theme_font_size_override("font_size",28);t.add_theme_color_override("font_color",GOLD);brand.add_child(t)
+	var sub=small("LEGADO  ·  v0.7",MUTED);brand.add_child(sub)
+	resource_line=HBoxContainer.new();resource_line.size_flags_horizontal=SIZE_EXPAND_FILL;resource_line.add_theme_constant_override("separation",7);header.add_child(resource_line)
+	for info in [["food","ALIMENTO"],["wood","MADEIRA"],["stone","PEDRA"],["gold","TESOURO"],["arms","ARMAS"],["pop","POVO"]]:
+		var panel=PanelContainer.new();panel.size_flags_horizontal=SIZE_EXPAND_FILL;panel.add_theme_stylebox_override("panel",style(Color("#293933"),Color("#45564a"),4,7));resource_line.add_child(panel)
+		var col=VBoxContainer.new();col.add_theme_constant_override("separation",0);panel.add_child(col);col.add_child(small(info[1],MUTED,11));var val=Label.new();val.add_theme_font_size_override("font_size",20);val.add_theme_color_override("font_color",TEXT);col.add_child(val);resources[info[0]]=val
+	var bar=HBoxContainer.new();layout.add_child(bar)
+	village_button=button(bar,"Povoado",func():switch_view(false));world_button=button(bar,"Mapa regional",func():switch_view(true))
+	button(bar,"Interiores",func():map_view.interiors=not map_view.interiors;map_view.queue_redraw());button(bar,"−",func():map_view.zoom_by(.83));button(bar,"+",func():map_view.zoom_by(1.2));button(bar,"Centrar",func():map_view.reset_view())
+	var stretch=Control.new();stretch.size_flags_horizontal=SIZE_EXPAND_FILL;bar.add_child(stretch)
+	date_label=Label.new();bar.add_child(date_label)
+	play_button=button(bar,"▶ Rodar",toggle_play);button(bar,"+1 dia",next_day)
+	var sp=OptionButton.new();for n in [1,2,4]:sp.add_item("%d×"%n,n)
+	sp.item_selected.connect(func(i):speed=sp.get_item_id(i));bar.add_child(sp)
+	save_button=button(bar,"Salvar",save_action);button(bar,"Carregar",load_action);button(bar,"Nova",func():new_dialog.popup_centered())
+	var target_panel=PanelContainer.new();target_panel.add_theme_stylebox_override("panel",style(Color("#354438"),Color("#877e55"),4,8));layout.add_child(target_panel)
+	var target_line=HBoxContainer.new();target_panel.add_child(target_line);target_line.add_child(small("PRÓXIMO OBJETIVO",GOLD,11));objective=Label.new();objective.size_flags_horizontal=SIZE_EXPAND_FILL;objective.clip_text=true;target_line.add_child(objective);stage_label=small("",GOLD,12);target_line.add_child(stage_label)
+	var main=HBoxContainer.new();main.size_flags_vertical=SIZE_EXPAND_FILL;layout.add_child(main)
+	var map_panel=PanelContainer.new();map_panel.add_theme_stylebox_override("panel",style(Color("#212e28"),Color("#72816c"),3,2));map_panel.size_flags_horizontal=SIZE_EXPAND_FILL;map_panel.size_flags_vertical=SIZE_EXPAND_FILL;main.add_child(map_panel)
+	map_view=MapView.new();map_view.sim=sim;map_view.custom_minimum_size=Vector2(480,340);map_panel.add_child(map_view)
+	map_view.person_clicked.connect(select_person);map_view.building_clicked.connect(select_building);map_view.region_clicked.connect(select_realm);map_view.tile_clicked.connect(place_order)
+	var right=PanelContainer.new();right.custom_minimum_size.x=348;main.add_child(right)
+	var right_col=VBoxContainer.new();right.add_child(right_col);right_col.add_theme_constant_override("separation",9)
+	var tabs=HBoxContainer.new();tabs.add_theme_constant_override("separation",4);right_col.add_child(tabs)
+	for name in ["Governo","Pessoas","Obras","Guerra","Dipl."]:
+		var key=name;var b=button(tabs,key,func():open_tab(key));b.add_theme_font_size_override("font_size",12);b.size_flags_horizontal=SIZE_EXPAND_FILL;tab_buttons[key]=b
+	alert_label=small("",Color("#f3cdb1"),13);alert_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;right_col.add_child(alert_label)
+	sidebar_scroll=ScrollContainer.new();sidebar_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;sidebar_scroll.size_flags_vertical=SIZE_EXPAND_FILL;right_col.add_child(sidebar_scroll)
+	sidebar=VBoxContainer.new();sidebar.size_flags_horizontal=SIZE_EXPAND_FILL;sidebar.add_theme_constant_override("separation",8);sidebar_scroll.add_child(sidebar)
+	var bottom=PanelContainer.new();bottom.add_theme_stylebox_override("panel",style(Color("#25332e"),Color("#47594a"),4,8));layout.add_child(bottom)
+	var bc=VBoxContainer.new();bottom.add_child(bc);bc.add_theme_constant_override("separation",3)
+	var bottom_line=HBoxContainer.new();bc.add_child(bottom_line);bottom_line.add_child(small("CRÔNICA DO SENHORIO",GOLD,11));var gap=Control.new();gap.size_flags_horizontal=SIZE_EXPAND_FILL;bottom_line.add_child(gap);status=small("Tempo pausado. Comece distribuindo ordens.",MUTED,12);bottom_line.add_child(status);button(bottom_line,"Histórico",open_history)
+	chronicle=Label.new();chronicle.add_theme_font_size_override("font_size",12);chronicle.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;chronicle.custom_minimum_size.y=34;bc.add_child(chronicle)
+	new_dialog=ConfirmationDialog.new();new_dialog.title="Novo senhorio";new_dialog.dialog_text="Iniciar uma nova história? A partida atual não salva será descartada.";new_dialog.confirmed.connect(reset_game);add_child(new_dialog)
+	refresh()
+func small(t:String,c:=MUTED,n:=13)->Label:
+	var l=Label.new();l.text=t;l.add_theme_color_override("font_color",c);l.add_theme_font_size_override("font_size",n);return l
+func button(parent:Node,t:String,fn:Callable,disabled:=false)->Button:
+	var b=Button.new();b.text=t;b.disabled=disabled;b.focus_mode=Control.FOCUS_NONE;b.pressed.connect(fn);parent.add_child(b);return b
+func para(t:String,c:=TEXT,n:=14,parent:Node=null)->Label:
+	if parent==null:parent=sidebar
+	var l=small(t,c,n);l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;l.size_flags_horizontal=SIZE_EXPAND_FILL;parent.add_child(l);return l
+func title(t:String,parent:Node=null)->void:
+	if parent==null:parent=sidebar
+	var l=para(t,GOLD,22,parent);l.add_theme_font_override("font",DISPLAY)
+func heading(t:String,parent:Node=null)->void:
+	if parent==null:parent=sidebar
+	para(t,GOLD,12,parent)
+func rule(parent:Node=null)->void:
+	if parent==null:parent=sidebar
+	var s=HSeparator.new();parent.add_child(s)
+func meter(t:String,value:float,maxval:=100.0)->void:
+	var line=HBoxContainer.new();sidebar.add_child(line);var l=small(t,TEXT,13);l.size_flags_horizontal=SIZE_EXPAND_FILL;line.add_child(l);line.add_child(small("%d / %d"%[int(value),int(maxval)],MUTED,12))
+	var p=ProgressBar.new();p.max_value=maxval;p.value=value;p.show_percentage=false;p.custom_minimum_size.y=7;p.add_theme_stylebox_override("background",style(Color("#16211f"),Color("#374d41"),3,1));p.add_theme_stylebox_override("fill",style(Color("#aeae78"),Color("#d2c58f"),3,1));sidebar.add_child(p)
+func row_action(t:String,sub:String,fn:Callable,disabled:=false):
+	var c=PanelContainer.new();c.add_theme_stylebox_override("panel",style(Color("#2d4038"),Color("#435747"),4,8));sidebar.add_child(c);var v=VBoxContainer.new();v.add_theme_constant_override("separation",4);c.add_child(v);button(v,t,fn,disabled);para(sub,MUTED,12,v)
+func clear_sidebar():
+	for x in sidebar.get_children():sidebar.remove_child(x);x.queue_free()
+func open_tab(which:String):
+	current_tab=which;show_event=false;job_mode="";map_view.order_mode=""
+	if which=="Dipl.":map_view.regional=true
+	elif which!="Guerra":map_view.regional=false
+	if which!="Obras":choice_kind="";map_view.placement=""
+	if which=="Pessoas":chosen_building=-1
+	sidebar_scroll.scroll_vertical=0;refresh()
+func switch_view(regional:bool):
+	job_mode="";map_view.order_mode="";map_view.regional=regional;choice_kind="";map_view.placement="";show_event=false
+	if regional:current_tab="Dipl."
+	elif current_tab=="Dipl.":current_tab="Governo"
+	refresh()
+func toggle_play():
+	if not sim.events.is_empty():paused=true;show_event=true;refresh();return
+	if sim.lost:return
+	paused=not paused;elapsed=0;refresh(false)
+func next_day():
+	if not sim.events.is_empty():paused=true;show_event=true;refresh();return
+	if not sim.lost:sim.step()
+	if not sim.events.is_empty() or sim.lost:paused=true;show_event=true
+	map_view.phase=.45;refresh()
+func _process(delta:float)->void:
+	if paused or sim.lost:return
+	elapsed+=delta*speed
+	if elapsed>=7.0/Sim.STEPS_PER_DAY:
+		elapsed-=7.0/Sim.STEPS_PER_DAY;sim.advance_tick()
+		# Eventos importantes interrompem a simulação antes de perdas continuadas.
+		if not sim.events.is_empty() or sim.lost:paused=true;show_event=true;elapsed=0
+		refresh(sim.tick==0 or paused)
+func _notification(what:int)->void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(play_button):
+		paused=true;status.text="Tempo pausado ao sair da janela.";refresh(false)
+func _unhandled_key_input(e:InputEvent)->void:
+	if e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode==KEY_SPACE:toggle_play();get_viewport().set_input_as_handled()
+		elif e.keycode==KEY_ESCAPE:choice_kind="";map_view.placement="";job_mode="";map_view.order_mode="";refresh();get_viewport().set_input_as_handled()
+func refresh(full:=true):
+	for k in ["food","wood","stone","gold","arms"]:resources[k].text=str(floori(sim.stock[k]));resources[k].add_theme_color_override("font_color",Color("#efab88") if k=="food" and sim.food_days()<4 else TEXT)
+	resources.pop.text="%d / %d"%[sim.living().size(),sim.home_capacity()]
+	date_label.text="Dia %d · Ano %d · %s"%[sim.day,sim.year(),sim.season()];objective.text=sim.target();stage_label.text="Senhorio" if sim.expanse==1 else ("Ducado" if sim.expanse==2 else "Reino")
+	play_button.text="▶ Rodar" if paused else "Ⅱ Pausar";map_view.running=not paused and sim.events.is_empty() and not sim.lost
+	map_view.selected_person=chosen_person if current_tab=="Pessoas" else sim.ruler;map_view.selected_building=chosen_building;map_view.selected_region=chosen_region;map_view.queue_redraw()
+	for key in tab_buttons:tab_buttons[key].add_theme_color_override("font_color",GOLD if current_tab==key else MUTED)
+	village_button.add_theme_color_override("font_color",GOLD if not map_view.regional else MUTED);world_button.add_theme_color_override("font_color",GOLD if map_view.regional else MUTED)
+	chronicle.text="\n".join(sim.log_entries.slice(0,2))
+	alert_label.visible=not sim.events.is_empty() or sim.lost
+	if sim.lost:alert_label.text="O senhorio caiu. Inicie uma nova história."
+	elif not sim.events.is_empty():alert_label.text="⚠ Decisão pendente · "+sim.events[0].title+" — tempo pausado"
+	if not full:return
+	var old_scroll=sidebar_scroll.scroll_vertical;clear_sidebar()
+	if not sim.events.is_empty():
+		if show_event or current_tab=="Governo":event_panel();return
+		button(sidebar,"Responder ao conselho",func():show_event=true;refresh())
+	match current_tab:
+		"Governo":government_panel()
+		"Pessoas":people_panel()
+		"Obras":construction_panel()
+		"Guerra":military_panel()
+		"Dipl.":diplomacy_panel()
+	sidebar_scroll.set_deferred("scroll_vertical",old_scroll)
+func event_panel():
+	var e=sim.events[0];title(e.title);para(e.body,TEXT,15);rule();heading("DECISÃO DO GOVERNANTE")
+	var options:Dictionary={"food":["Comprar provisões · 20 moedas","Reorganizar produção"],"tribute":["Pagar tributo","Recusar exigência"],"raid":["Negociar · 55 moedas","Enviar a defesa"],"coup":["Negociar · 35 moedas","Ceder ao conselho"],"notice":["Reconhecer novo governo"]}
+	for i in range(options[e.type].size()):var n=i;button(sidebar,options[e.type][i],func():event_choice(n))
+	button(sidebar,"Examinar povoado antes de decidir",func():current_tab="Pessoas";show_event=false;refresh())
+	para("O relógio só avança depois que as decisões pendentes forem resolvidas.",MUTED,12)
+func event_choice(i:int):
+	status.text=sim.resolve(i);show_event=not sim.events.is_empty();paused=true;refresh()
+func government_panel():
+	var ruler=sim.person(sim.ruler);title(ruler.get("name","Sem governante"));para("Governa Vale de Auren · %d anos"%int(ruler.get("age",0)),MUTED)
+	var heir=sim.person(sim.heir);para("Herdeiro: "+heir.get("name","Não designado"),TEXT,13);if_advisor();button(sidebar,"Ver ficha do governante",func():select_person(sim.ruler));rule()
+	meter("Legitimidade",sim.legitimacy);meter("Satisfação do povo",sim.morale)
+	para("Estoque cobre %.1f dias · saldo diário %+.1f"%[sim.food_days(),sim.last_food_net],GOLD if sim.food_days()>5 else Color("#eeb38e"),13)
+	heading("PRIORIDADE DE GOVERNO")
+	var option=OptionButton.new();for v in ["Equilíbrio","Abastecimento","Obras","Defesa","Domínio territorial"]:option.add_item(v)
+	option.select(["Equilíbrio","Abastecimento","Obras","Defesa","Domínio territorial"].find(sim.policy));option.item_selected.connect(func(i):sim.policy=option.get_item_text(i);sim.add_log("Prioridade de governo: "+sim.policy);status.text="Prioridade atualizada.";refresh());sidebar.add_child(option)
+	heading("TRIBUTAÇÃO · %d%%"%sim.tax);var tax_row=HBoxContainer.new();sidebar.add_child(tax_row)
+	for v in [5,10,20,30]:var amount=v;var b=button(tax_row,"%d%%"%v,func():sim.tax=amount;sim.add_log("Tributação definida em %d%%."%amount);refresh());b.size_flags_horizontal=SIZE_EXPAND_FILL
+	para("Tributos maiores financiam obras, mas reduzem lealdade e satisfação.",MUTED,12)
+	rule();heading("CONSELHO DE DESENVOLVIMENTO")
+	for s in [["Quarta casa",sim.count_build("Casa")>=4],["Primeira igreja",sim.count_build("Igreja")>=1],["Quartel e quatro soldados",sim.count_build("Quartel")>0 and sim.count_role("Soldado")>=4],["Primeiro aliado",sim.realms.any(func(r):return r.treaty=="Aliança")],["Novo domínio",sim.expanse>1]]:para(("✓  " if s[1] else "○  ")+s[0],TEXT if s[1] else MUTED,13)
+func if_advisor():
+	var a=sim.person(sim.advisor)
+	if not a.is_empty() and a.alive:para("Conselheiro: "+a.name,MUTED,12)
+func select_person(id:int):
+	job_mode="";map_view.order_mode="";chosen_person=id;chosen_building=-1;current_tab="Pessoas";show_event=false;choice_kind="";map_view.placement="";map_view.regional=false;sidebar_scroll.scroll_vertical=0;refresh()
+func select_building(id:int):
+	chosen_building=id;current_tab="Obras";show_event=false;choice_kind="";map_view.placement="";sidebar_scroll.scroll_vertical=0;refresh()
+func people_panel():
+	var p=sim.person(chosen_person)
+	if not p.is_empty():
+		title(p.name);para("%d anos · %s · %s · %s"%[int(p.age),"Homem" if p.sex=="M" else "Mulher",p.role,p.trait],MUTED,14);para("Família %s · Fé %s"%[Sim.FAMILY[p.family%Sim.FAMILY.size()],p.faith],TEXT,12);para("Ambição: "+p.ambition,TEXT,13)
+		meter("Saúde",p.health);meter("Fome",p.hunger);meter("Cansaço",p.fatigue);meter("Necessidade social",p.social);meter("Lealdade",p.loyalty)
+		para("Agora: "+p.state,GOLD,14)
+		if p.cargo>0:para("Carga: %d %s"%[p.cargo,sim.resource_name(p.cargo_kind)],GOLD,13)
+		if p.pregnancy>=0:para("Gestação · previsão dia %d"%p.pregnancy,GOLD,13)
+		for q in sim.living():
+			if q.id!=p.id and p.bonds.get(q.id,0)>0:
+				para("Afinidade com %s: %d%%"%[q.name,int(p.bonds[q.id])],MUTED,12)
+		var partner=sim.person(p.partner)
+		if not partner.is_empty():button(sidebar,"Cônjuge: "+partner.name,func():select_person(partner.id))
+		for q in sim.people:
+			if q.id!=p.id and (q.id in p.parents or p.id in q.parents):var person_id=q.id;button(sidebar,("Filho(a): " if p.id in q.parents else "Ascendente: ")+q.name,func():select_person(person_id))
+		if p.alive and p.age>=18 and p.id!=sim.ruler :
+			heading("ORDENS INDIVIDUAIS")
+			for task in [["Lenhador","Cortar madeira"],["Pedreiro","Coletar pedra"],["Agricultor","Cultivar lavoura"],["Construtor","Construir obra"]]:
+				var job=task[0]
+				button(sidebar,task[1]+" · escolher alvo",func():job_mode=job;map_view.order_mode=job;status.text="Clique no alvo destacado ou na área da obra/lavoura.";refresh(false))
+			if job_mode!="":button(sidebar,"Cancelar ordem",func():job_mode="";map_view.order_mode="";refresh())
+			heading("OFÍCIO AUTOMÁTICO")
+			var role=OptionButton.new();for q in Sim.ROLES:role.add_item(q)
+			role.select(maxi(0,Sim.ROLES.find(p.role)));sidebar.add_child(role);button(sidebar,"Confirmar ofício",func():status.text=sim.set_role(p.id,role.get_item_text(role.selected));refresh())
+			button(sidebar,"Nomear conselheiro",func():sim.advisor=p.id;sim.add_log(p.name+" foi nomeado conselheiro.");status.text="Conselheiro nomeado.";refresh())
+		if p.alive and p.id!=sim.ruler:button(sidebar,"Conceder favor · 8 moedas",func():status.text=sim.grant_favor(p.id);refresh())
+		var candidates=sim.marriage_candidates(p.id)
+		if not candidates.is_empty():
+			heading("CASAMENTO DINÁSTICO / FAMILIAR")
+			var spouse=OptionButton.new();sidebar.add_child(spouse)
+			for q in candidates:spouse.add_item(q.name,q.id)
+			button(sidebar,"Celebrar casamento · 12 moedas",func():status.text=sim.marry(p.id,spouse.get_selected_id());refresh())
+		if p.alive and p.id!=sim.ruler and p.family==sim.person(sim.ruler).get("family",-1):button(sidebar,"Designar herdeiro",func():status.text=sim.designate_heir(p.id);refresh())
+		var home=sim.building(p.home);var work=sim.work_target(p)
+		para("Moradia: %s · Trabalho: %s"%[home.get("kind","Sem casa"),work.get("kind","Sem trabalho")],MUTED,12)
+		button(sidebar,"Localizar no mapa",func():map_view.zoom=1.75;map_view.pan=map_view.size*.5-(map_view.size-MapView.WORLD*map_view.map_scale())*.5-map_view.person_pos(p)*map_view.map_scale();map_view.queue_redraw())
+	rule();heading("MORADORES · %d"%sim.living().size());var search=LineEdit.new();search.placeholder_text="Buscar nome ou profissão";search.text=search_text;sidebar.add_child(search)
+	var holder=VBoxContainer.new();sidebar.add_child(holder);populate_people(holder,search_text)
+	search.text_changed.connect(func(q):search_text=q;populate_people(holder,q))
+func populate_people(holder:VBoxContainer,query:String):
+	for child in holder.get_children():holder.remove_child(child);child.queue_free()
+	for p in sim.living():
+		if query!="" and (p.name+" "+p.role).to_lower().find(query.to_lower())<0:continue
+		var id=p.id;button(holder,"%s  ·  %s"%[p.name,p.role],func():select_person(id))
+func construction_panel():
+	if chosen_building>=0:
+		var b=sim.building(chosen_building)
+		if not b.is_empty():
+			title(b.kind);para("Em funcionamento" if b.built else "Construção em andamento",MUTED)
+			if not b.built:
+				para("Entregue: %d/%d madeira · %d/%d pedra"%[b.materials.wood,Sim.ITEMS[b.kind].wood,b.materials.stone,Sim.ITEMS[b.kind].stone],MUTED,12);meter("Execução",b.progress,b.required);button(sidebar,"Remover prioridade" if b.priority else "Tornar obra prioritária",func():b.priority=not b.priority;refresh())
+			else:
+				var workers=sim.living().filter(func(p):return sim.work_target(p).get("id",-1)==b.id)
+				para("Pessoas associadas: %d"%workers.size(),MUTED,12)
+				for p in workers:var id=p.id;button(sidebar,p.name,func():select_person(id))
+			button(sidebar,"Voltar aos projetos",func():chosen_building=-1;refresh());rule()
+	title("Projetos do senhorio");para("Escolha uma construção e clique no terreno. Materiais são reservados; construtores executam aos poucos.",MUTED,13)
+	if choice_kind!="":para("Posicionando: "+choice_kind,GOLD,14);button(sidebar,"Cancelar posicionamento",func():choice_kind="";map_view.placement="";refresh())
+	var queue=sim.buildings.filter(func(b):return not b.built)
+	if not queue.is_empty():
+		heading("OBRAS EM CURSO")
+		for b in queue:var id=b.id;button(sidebar,"%s · %d%%"%[b.kind,int(b.progress/b.required*100)],func():select_building(id))
+	var cats={"Infraestrutura":["Casa","Armazém","Mercado"],"Produção":["Lavoura","Serraria","Pedreira","Ferraria"],"Comunidade e defesa":["Igreja","Quartel","Muralha"]}
+	for cat in cats:
+		heading(cat.to_upper())
+		for k in cats[cat]:var kind=k;row_action(kind,sim.cost_text(kind)+" · trabalho %d"%Sim.ITEMS[kind].work,func():choice_kind=kind;map_view.placement=kind;map_view.regional=false;chosen_building=-1;status.text="Clique num terreno livre para posicionar "+kind.to_lower()+".";refresh(),not sim.can_afford(kind))
+func place_order(tile:Vector2i):
+	if job_mode!="":
+		var id=-1
+		if job_mode in ["Lenhador","Pedreiro"]:
+			for n in sim.nodes:
+				if n.tile==tile:id=n.id;break
+		else:
+			for b in sim.buildings:
+				if Rect2i(b.tile,b.size).has_point(tile):id=b.id;break
+		status.text=sim.assign_target(chosen_person,job_mode,id)
+		if status.text.begins_with("Ordem registrada"):job_mode="";map_view.order_mode=""
+		refresh();return
+	if choice_kind=="":return
+	var before=sim.buildings.size();status.text=sim.order(choice_kind,tile)
+	if sim.buildings.size()>before:
+		chosen_building=sim.buildings.back().id
+		if choice_kind!="Muralha":choice_kind="";map_view.placement=""
+	refresh()
+func military_panel():
+	title("Defesa do domínio");para("%d soldados · %d armas em estoque"%[sim.count_role("Soldado"),int(sim.stock.arms)],TEXT,15);para("Força defensiva: %.1f · Muralhas: %d"%[sim.power(),sim.count_build("Muralha")],GOLD,14)
+	para("Treinamento avança diariamente; um quartel acelera o preparo. As armas são entregues aos habitantes recrutados.",MUTED,13)
+	for p in sim.living():
+		if p.role=="Soldado":var id=p.id;button(sidebar,"%s · treino %d%%"%[p.name,int(p.training)],func():select_person(id))
+	rule();heading("RECRUTAMENTO")
+	for p in sim.living():
+		if p.age>=18 and p.role not in ["Soldado","Governante","Consorte","Criança"]:var id=p.id;row_action("Recrutar "+p.name.get_slice(" ",0),p.role+" · "+p.trait,func():status.text=sim.set_role(id,"Soldado");refresh(),sim.stock.arms<1)
+func select_realm(index:int):
+	chosen_region=index;current_tab="Dipl.";show_event=false;map_view.regional=true;sidebar_scroll.scroll_vertical=0;refresh()
+func diplomacy_panel():
+	title("Reinos vizinhos");para("Você não governa o mundo. Estes domínios já existem e têm recursos, populações e exércitos próprios.",MUTED,13)
+	var r=sim.realms[chosen_region];heading("%s"%r.title);para("%d habitantes · %d soldados"%[r.pop,r.army]);para("Relação: %+d · %s"%[r.relation,r.treaty],GOLD,14)
+	for a in [["Presente","20 moedas · melhora relações"],["Comércio","16 moedas · compra 48 alimentos"],["Comprar armas","20 moedas · compra 3 armas"],["Aliança","Exige relação 50 · auxílio em defesa"],["Expandir","90 moedas, 100 madeira e defesa 20 (75/85 com Domínio territorial)"]]:var act=a[0];row_action(act,a[1],func():status.text=sim.diplomacy(chosen_region,act);refresh())
+	rule();heading("OUTROS DOMÍNIOS")
+	for i in range(sim.realms.size()):var idx=i;button(sidebar,sim.realms[i].name+" · %+d"%sim.realms[i].relation,func():select_realm(idx))
+func open_history():
+	var dialog=AcceptDialog.new();dialog.title="Crônica do senhorio";dialog.min_size=Vector2i(640,440);var history=RichTextLabel.new();history.text="\n\n".join(sim.log_entries);history.custom_minimum_size=Vector2(610,400);history.fit_content=false;dialog.add_child(history);add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered()
+func save_action():status.text="Partida salva." if sim.save_game() else "Não foi possível salvar a partida."
+func load_action():
+	if sim.load_game():job_mode="";map_view.order_mode="";map_view.visual_positions.clear();paused=true;show_event=not sim.events.is_empty();chosen_person=sim.ruler;chosen_building=-1;map_view.reset_view();status.text="Partida carregada. Tempo pausado.";refresh()
+	else:status.text="Nenhum salvamento do Legado encontrado."
+func reset_game():
+	job_mode="";map_view.order_mode="";map_view.visual_positions.clear();sim.reset(667);paused=true;elapsed=0;show_event=false;chosen_person=0;chosen_building=-1;choice_kind="";map_view.placement="";map_view.reset_view();map_view.regional=false;current_tab="Governo";status.text="Uma nova história começa.";refresh()

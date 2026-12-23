@@ -1,3 +1,9 @@
+# Genesis Legado v0.7 — Os dez fundadores
+
+A versão atual inicia com dez adultos e tarefas individuais com transporte físico. Consulte [o guia, testes e limitações da v0.7](docs/LEGADO_V07.md). A v0.6 permanece em seu ramo e em sua cena original.
+
+---
+
 # Genesis — Legado · v0.6 (protótipo jogável)
 
 **Reformulação:** o jogador governa um personagem e sua dinastia em uma comunidade medieval, não observa um mundo de civilizações sem metas. A versão antiga continua no projeto (`main.tscn`) e na ramificação principal v0.5.
