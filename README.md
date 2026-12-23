@@ -1,46 +1,56 @@
-# Genesis — Mundos e Civilizações
+# Genesis — Mundos e Civilizações · v0.2
 
-Protótipo original de sandbox de história emergente, com visão aérea simples e prioridade à simulação. O projeto é pessoal, single-player, e roda no Godot 4 (GDScript, renderizador Compatibility).
+Sandbox original de história emergente para um jogador. Observe um mundo autônomo, crie civilizações ou assuma o governo temporariamente. A prioridade é a profundidade da simulação e a compreensão das consequências, com gráficos 2D simples e originais.
 
-## Executar
+## Como jogar
 
-1. Baixe o Godot 4 padrão: https://godotengine.org/download/windows/
-2. Importe o arquivo `project.godot` pelo gerenciador de projetos.
-3. Pressione F5. Um mapa com três reinos já será criado, inicialmente pausado.
+1. Use o Godot 4.8 (versão padrão, não .NET): https://godotengine.org/download/windows/
+2. Extraia o ZIP do repositório em uma pasta nova e importe `project.godot`.
+3. Abra o projeto e pressione **F5**. Quatro civilizações de demonstração aparecerão com o tempo pausado.
+4. Pressione **Rodar** ou **+1 mês**. A velocidade pode chegar a 36×.
 
 ### Controles
-- Pausar/Rodar, +1 mês, velocidades: controla o tempo.
-- + Fundar reino: configure a civilização e clique em terra livre.
-- Novo mapa: cria um mundo vazio para experimentos.
-- Clique em um território para inspecionar o reino. Roda do mouse aproxima; botão direito/médio arrasta.
-- Assumir governo permite definir tributo e prioridade de alimento, e voltar ao modo observador.
-- Editar características altera regime, economia, ideologia, religião oficial e orientação militar.
-- Salvar/Carregar preserva mapa, reinos, calendário, estado aleatório e crônica.
 
-## Estado da versão 0.1
+- **Fundar reino:** defina nome, população, governo, economia, ideologia, fé oficial, política religiosa e orientação militar; escolha terra habitável livre.
+- **Novo mundo:** comece com um mapa procedural vazio (salve antes).
+- **Mapa:** roda do mouse para zoom, botão direito ou médio para arrastar, clique no território para selecionar um reino. Com bastante zoom, clique em um habitante; Ctrl+clique em uma cidade. Clique em um exército para investigar.
+- **Camadas:** política, terreno, religião, ideologia e estabilidade; o botão Pessoas permite ocultar habitantes.
+- **Reino:** inspecione recursos, estabilidade, liderança, políticas e exércitos. Assuma o governo para editar tributo e prioridades ou volte a observador.
+- **Pessoas:** escolha cidadãos, veja profissão, idade, personalidade, crença, humor, fome, lealdade, clã, família, relações e localização.
+- **Cidades:** acompanhe produção, população, edifícios, a infraestrutura e a situação local.
+- **Sociedade:** veja clãs, facções, religião, ideologia e risco de instabilidade. É possível provocar uma revolta como observador.
+- **Diplomacia:** selecione outro reino para investigar suas relações, comércio, aliança, guerra ou trégua. A guerra requer fronteira terrestre.
+- **Crônica:** eventos com causas, consequências e filtros.
+- **Salvar/Carregar:** arquivo local do mundo, independente do repositório. A v0.2 usa um novo arquivo, sem alterar os saves da v0.1 (não há migração automática).
 
-Implementado: mapa procedural, territórios, reinos configuráveis, recursos e moradias, crescimento populacional agregado, produção sazonal, estabilidade, expansão autônoma, intervenções simples e log causal, salvamento local.
+## O que foi implementado
 
-**Limites:** os modelos políticos, ideológicos e religiosos são dados editáveis, mas ainda não têm efeitos sistêmicos específicos. A população é simulada de maneira agregada; não existe IA individual nem animação de pessoas. Guerras, exércitos, conquistas, facções e revoluções ainda não foram implementados. Os valores econômicos são provisórios, sem balanceamento histórico. Esta é uma fundação técnica, não o jogo completo.
+- Habitantes persistentes com profissões, diferentes traços, necessidades, movimento, vínculos sociais, casamentos, filhos, envelhecimento e mortes.
+- Clãs, parentesco, lideranças e crenças individuais distintas da política oficial.
+- Cidades que fundam construções, geram recursos, crescem e expandem suas fronteiras; novos assentamentos.
+- Políticas que alteram produção, tributação, recrutamento, satisfação e lealdade. Modelos simplificados de diferentes regimes, economias, ideologias e políticas religiosas.
+- Diplomacia autônoma, comércio, alianças, disputas, guerra e tréguas.
+- Mobilização de cidadãos como militares, movimento de exércitos, batalhas, conquista e anexação de território/cidades, preservando os registros da população conquistada.
+- Facções e separatismo, pressão política, crises e guerras civis; possibilidade de novos reinos após revoltas.
+- Modo observador e modo governo, intervenções diretas, mapa temático, histórico de eventos e salvamento.
 
-## Arquitetura
+## Ainda é um protótipo
 
-- `scripts/world_sim.gd`: núcleo da simulação e eventos, independente do renderizador.
-- `scripts/world_map.gd`: visualização e seleção do mapa.
-- `scripts/main.gd`: interface, tempo, criação e edição de reinos.
-- `tests/test_sim.gd`: teste headless de criação, expansão, políticas e salvamento.
+A versão implementa a primeira iteração de todos os sistemas acima. O movimento não é navegação individual sofisticada: as posições são atualizadas pela simulação e interpoladas graficamente. As batalhas ocorrem em nível de exércitos, não com combate tático de cada indivíduo; não há guerra naval. A aparência, economia, diplomacia, IA e frequência das revoltas precisam de refinamento e balanceamento. As ideologias e religiões são modelos ficcionais simplificados, não simulações históricas ou científicas. Há limites de população para proteger o desempenho. O jogo não exige internet ou IA externa para rodar.
 
-Teste (com Godot 4 no PATH):
+## Arquitetura e testes
+
+- `scripts/society_rules.gd`: parâmetros e regras.
+- `scripts/world_sim.gd`: simulação independente da interface.
+- `scripts/world_map.gd`: desenho original do mapa, visualização e seleção.
+- `scripts/main.gd`: interface, inspeção e controles.
+- `tests/test_sim.gd`: simulação de dez anos, integridade da população e territórios, famílias, construções, diplomacia, guerra civil, batalhas, anexação, salvamento e continuação determinística.
+- `tests/test_ui.gd`: teste headless de painéis, governo, inspeção, fundação e crônica.
+
+Com Godot 4.8 no PATH:
 
 ```sh
 godot --headless --editor --path . --import --quit
 godot --headless --path . --script tests/test_sim.gd
+godot --headless --path . --script tests/test_ui.gd
 ```
-
-## Próximas versões
-
-1. Habitantes individuais (identidade, profissões, necessidades, personalidade e memória).
-2. Assentamentos com cadeias produtivas; leis, efeitos de modelos econômicos e religião.
-3. Diplomacia, exércitos e guerras; transferência de território mantendo sua história.
-4. Facções e crises; separatismo, revoluções, guerras civis e mudanças de regime.
-5. Otimização de grandes mundos e painéis de investigação e genealogia.

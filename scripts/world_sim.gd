@@ -1,233 +1,993 @@
 class_name WorldSim
 extends RefCounted
-## Core da simulação: independente da interface e testável sem janela.
 signal changed
-const WIDTH := 64
-const HEIGHT := 42
-const COLORS := ["#5cbdc1", "#ddae5c", "#ce7789", "#9dbb75", "#a994df", "#e29b6e", "#7da8e7", "#d2ce82"]
-const REGIMES := ["Monarquia", "República", "Democracia", "Ditadura", "Teocracia", "Governo militar"]
-const ECONOMIES := ["Mercado privado", "Planejada coletiva", "Mista", "Feudal", "Cooperativa"]
-const IDEOLOGIES := ["Tradicionalismo", "Liberalismo", "Socialismo", "Nacionalismo", "Autoritarismo", "Fascismo", "Personalizada"]
-const FAITHS := ["Cristianismo", "Islamismo", "Politeísmo", "Nenhuma", "Personalizada"]
-const STANCES := ["Pacifista", "Defensiva", "Militarista", "Expansionista"]
+const WIDTH := 72
+const HEIGHT := 46
+const COLORS := ["#5cbdc1","#ddae5c","#ce7789","#9dbb75","#a994df","#e29b6e","#7da8e7","#d2ce82","#c389b6","#e36c57"]
+const REGIMES := ["Monarquia","República","Democracia","Ditadura","Teocracia","Governo militar"]
+const ECONOMIES := ["Mercado privado","Planejada coletiva","Mista","Feudal","Cooperativa"]
+const IDEOLOGIES := ["Tradicionalismo","Liberalismo","Socialismo","Nacionalismo","Autoritarismo","Fascismo","Personalizada"]
+const FAITHS := ["Cristianismo","Islamismo","Politeísmo","Nenhuma","Personalizada"]
+const STANCES := ["Pacifista","Defensiva","Militarista","Expansionista"]
+const R = preload("res://scripts/society_rules.gd")
+const MAX_LIVE := 2400
+const MAX_REALM := 650
 var rng := RandomNumberGenerator.new()
 var seed_value := 42
 var month := 0
 var terrain: Array = []
 var owners: Array = []
 var realms: Dictionary = {}
+var people: Dictionary = {}
+var cities: Dictionary = {}
+var clans: Dictionary = {}
+var relations: Dictionary = {}
+var armies: Dictionary = {}
 var chronicle: Array = []
 var next_id := 1
+var next_person := 1
+var next_city := 1
+var next_clan := 1
+var next_army := 1
 var controlled_id := 0
 
-func generate(world_seed: int = 42) -> void:
-	seed_value = world_seed
-	rng.seed = world_seed
-	month = 0
+func generate(world_seed: int=42) -> void:
+	seed_value=world_seed
+	rng.seed=world_seed
+	month=0
 	terrain.clear()
 	owners.clear()
 	realms.clear()
+	people.clear()
+	cities.clear()
+	clans.clear()
+	relations.clear()
+	armies.clear()
 	chronicle.clear()
-	next_id = 1
-	controlled_id = 0
-	var noise := FastNoiseLite.new()
-	noise.seed = world_seed
-	noise.frequency = 0.077
+	next_id=1
+	next_person=1
+	next_city=1
+	next_clan=1
+	next_army=1
+	controlled_id=0
+	var noise:=FastNoiseLite.new()
+	noise.seed=world_seed
+	noise.frequency=0.092
 	for y in range(HEIGHT):
 		for x in range(WIDTH):
-			var dx := (float(x) - WIDTH * 0.5) / (WIDTH * 0.5)
-			var dy := (float(y) - HEIGHT * 0.5) / (HEIGHT * 0.5)
-			var elevation := noise.get_noise_2d(x, y) * 0.58 + 0.30 - (dx * dx + dy * dy) * 0.54
-			var tile := 0
-			if elevation > -0.05:
-				tile = 1
-			if elevation > 0.21:
-				tile = 2
-			if elevation > 0.46:
-				tile = 3
-			terrain.append(tile)
+			var dx:float=(x-WIDTH*0.5)/(WIDTH*0.5)
+			var dy:float=(y-HEIGHT*0.5)/(HEIGHT*0.5)
+			var e:float=noise.get_noise_2d(x,y)*0.49+0.36-(dx*dx+dy*dy)*0.45
+			var t:=0
+			if e>-0.07:t=1
+			if e>0.25:t=2
+			if e>0.49:t=3
+			terrain.append(t)
 			owners.append(0)
 	changed.emit()
 
-func index(pos: Vector2i) -> int:
-	return pos.y * WIDTH + pos.x
+func index(pos:Vector2i)->int:return pos.y*WIDTH+pos.x
+func pos(idx:int)->Vector2i:return Vector2i(idx%WIDTH,int(idx/float(WIDTH)))
+func valid(p:Vector2i)->bool:return p.x>=0 and p.y>=0 and p.x<WIDTH and p.y<HEIGHT
+func habitable(i:int)->bool:return i>=0 and i<terrain.size() and terrain[i] in [1,2]
+func adjacent(idx:int)->Array:
+	var a:Array=[]
+	for d in [Vector2i.UP,Vector2i.DOWN,Vector2i.LEFT,Vector2i.RIGHT]:
+		var p:=pos(idx)+Vector2i(d)
+		if valid(p):a.append(index(p))
+	return a
+func date_label(m:int=-1)->String:
+	var v:=month if m<0 else m
+	return "Ano %d · Mês %02d"%[int(v/12.0)+1,v%12+1]
+func add_event(category:String,subject:String,reason:String,affected:Array=[],persons:Array=[])->void:
+	chronicle.push_front({"month":month,"category":category,"subject":subject,"reason":reason,"affected":affected.duplicate(),"persons":persons.duplicate()})
+	if chronicle.size()>2000:chronicle.resize(2000)
+func live_count()->int:
+	var n:=0
+	for r in realms.values():n+=r.people.size()
+	return n
 
-func valid(pos: Vector2i) -> bool:
-	return pos.x >= 0 and pos.y >= 0 and pos.x < WIDTH and pos.y < HEIGHT
+func make_realm(name:String,spec:Dictionary,capital:int)->int:
+	var id:=next_id
+	next_id+=1
+	var label:=name.strip_edges()
+	if label.is_empty():label="Reino %d"%id
+	var r:Dictionary={"id":id,"name":label,"color":COLORS[(id-1)%COLORS.size()],"population":0,"food":0.0,"wood":28.0,"stone":18.0,"gold":65.0,"tools":10.0,"stability":70.0,"legitimacy":72.0,
+		"government":str(spec.get("government",REGIMES[0])),"economy":str(spec.get("economy",ECONOMIES[2])),"ideology":str(spec.get("ideology",IDEOLOGIES[0])),"religion":str(spec.get("religion",FAITHS[3])),"religious_policy":str(spec.get("religious_policy",R.RELIGIOUS_POLICIES[1])),"stance":str(spec.get("stance",STANCES[1])),
+		"capital":capital,"tiles":[],"cities":[],"people":[],"houses":0,"last_food":0.0,"last_growth":0,"tax":0.10,"policy":"Equilibrada","factions":{},"leader":0,"founded":month,"last_revolt":-120,"last_war":-120,"last_election":month,"last_reason":"Fundação recente.","faith_counts":{},"jobs":{},"trade_income":0.0,"deceased":0}
+	realms[id]=r
+	return id
 
-func adjacent(idx: int) -> Array:
-	var pos := Vector2i(idx % WIDTH, int(idx / float(WIDTH)))
-	var result: Array = []
-	for delta in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-		var p: Vector2i = pos + delta
-		if valid(p):
-			result.append(index(p))
-	return result
-
-func date_label(m: int = -1) -> String:
-	var v := month if m < 0 else m
-	return "Ano %d · Mês %02d" % [int(v / 12.0) + 1, v % 12 + 1]
-
-func add_event(category: String, subject: String, reason: String, affected: Array = []) -> void:
-	chronicle.push_front({"month": month, "category":category,"subject":subject,"reason":reason,"affected":affected})
-	if chronicle.size() > 500:
-		chronicle.resize(500)
-
-func create_realm(pos: Vector2i, spec: Dictionary) -> int:
-	if not valid(pos):
-		return 0
-	var idx := index(pos)
-	if terrain[idx] == 0 or terrain[idx] == 3 or owners[idx] != 0:
-		return 0
-	var id := next_id
-	next_id += 1
-	var pop := clampi(int(spec.get("population", 30)), 5, 200)
-	var name := str(spec.get("name", "")).strip_edges()
-	if name.is_empty():
-		name = "Reino %d" % id
-	var r := {"id":id,"name":name,"color":COLORS[(id - 1) % COLORS.size()],
-		"population":pop,"food":pop * 5.0,"wood":20.0,"gold":25.0,"stability":70.0,
-		"government":str(spec.get("government", REGIMES[0])),
-		"economy":str(spec.get("economy", ECONOMIES[2])),
-		"ideology":str(spec.get("ideology", IDEOLOGIES[0])),
-		"religion":str(spec.get("religion", FAITHS[3])),
-		"stance":str(spec.get("stance", STANCES[1])),
-		"capital":idx,"tiles":[idx],"houses":maxi(2, ceili(pop / 8.0)),
-		"last_food":0.0,"last_growth":0,"tax":0.10,"policy":"Equilibrada"}
-	realms[id] = r
-	owners[idx] = id
-	for i in adjacent(idx):
-		if terrain[i] in [1,2] and owners[i] == 0:
-			owners[i] = id
-			r.tiles.append(i)
-	add_event("Fundação", "%s foi fundado" % name, "%d colonos estabeleceram um território com %s, religião oficial: %s." % [pop,r.government,r.religion],[id])
+func create_realm(p:Vector2i,spec:Dictionary)->int:
+	if not valid(p):return 0
+	var i:=index(p)
+	if not habitable(i) or owners[i]!=0 or live_count()>=MAX_LIVE:return 0
+	var n:=mini(clampi(int(spec.get("population",36)),5,200),MAX_LIVE-live_count())
+	var id:=make_realm(str(spec.get("name","")),spec,i)
+	var r:Dictionary=realms[id]
+	claim(id,i)
+	for j in adjacent(i):
+		if habitable(j) and owners[j]==0:claim(id,j)
+	var city_id:=add_city(id,i,r.name+" Alta")
+	r.food=n*4.5
+	var families:Array=[]
+	for k in range(maxi(2,ceili(n/7.0))):
+		families.append(add_clan(id))
+	for k in range(n):
+		var clan_id:int=families[k%families.size()]
+		var a:=rng.randi_range(0,59)*12 if k>4 else rng.randi_range(20,43)*12
+		spawn_person(id,city_id,clan_id,a,0,0)
+	r.leader=choose_leader(id)
+	var c:Dictionary=cities[city_id]
+	c.buildings["Moradias"]=maxi(2,ceili(n/6.0))
+	c.buildings["Campos"]=maxi(2,ceili(n/9.0))
+	c.buildings["Serraria"]=1
+	recount(id)
+	add_event("Fundação","%s foi fundado"%r.name,"%d colonos; %s, %s, religião oficial %s. A população mantém crenças próprias."%[n,r.government,r.economy,r.religion],[id])
+	for other in realms.keys():
+		if other!=id:relation(id,other)
 	changed.emit()
 	return id
 
-func demo() -> void:
-	for spec in [
-		{"name":"Valória","government":"Monarquia","economy":"Mista","ideology":"Tradicionalismo","religion":"Cristianismo","stance":"Defensiva","population":36},
-		{"name":"Irídia","government":"República","economy":"Mercado privado","ideology":"Liberalismo","religion":"Nenhuma","stance":"Expansionista","population":32},
-		{"name":"Auren","government":"Democracia","economy":"Planejada coletiva","ideology":"Socialismo","religion":"Politeísmo","stance":"Pacifista","population":28}]:
-		var spots: Array = []
-		for i in range(terrain.size()):
-			if terrain[i] != 1 or owners[i] != 0:
-				continue
-			var far := true
-			for r in realms.values():
-				var p := Vector2i(i % WIDTH, int(i / float(WIDTH)))
-				var c := Vector2i(r.capital % WIDTH, int(r.capital / float(WIDTH)))
-				if p.distance_to(c) < 15.0:
-					far = false
-			if far:
-				spots.append(i)
-		if not spots.is_empty():
-			var i: int = spots[rng.randi_range(0, spots.size() - 1)]
-			create_realm(Vector2i(i % WIDTH, int(i / float(WIDTH))), spec)
+func claim(id:int,i:int)->void:
+	owners[i]=id
+	if not realms[id].tiles.has(i):realms[id].tiles.append(i)
 
-func tick() -> void:
-	month += 1
+func add_city(id:int,tile:int,label:String)->int:
+	var cid:=next_city
+	next_city+=1
+	var b:Dictionary={}
+	for k in R.BUILDINGS:b[k]=0
+	b["Moradias"]=2
+	b["Campos"]=1
+	cities[cid]={"id":cid,"realm":id,"origin":id,"name":label,"tile":tile,"buildings":b,"people":[],"population":0,"level":"Aldeia","founded":month,"unrest":0.0,"history":[date_label()+": fundada por "+realms[id].name]}
+	realms[id].cities.append(cid)
+	return cid
+
+func add_clan(origin:int)->int:
+	var cid:=next_clan
+	next_clan+=1
+	var name:String=R.CLAN_NAMES[(cid-1)%R.CLAN_NAMES.size()]+" "+str(cid)
+	clans[cid]={"id":cid,"name":name,"origin":origin,"members":[],"prestige":0.0,"founder":0}
+	return cid
+
+func spawn_person(rid:int,cid:int,clan_id:int,age:int,parent_a:int,parent_b:int)->int:
+	var id:=next_person
+	next_person+=1
+	var r:Dictionary=realms[rid]
+	var loc:int=cities[cid].tile
+	var faith:String=r.religion
+	var ideology:String=r.ideology
+	if parent_a>0 and people.has(parent_a):
+		faith=people[parent_a].faith
+		ideology=people[parent_a].ideology
+	elif rng.randf()<0.18:
+		faith=FAITHS[rng.randi_range(0,FAITHS.size()-2)]
+	if rng.randf()<0.15:ideology=IDEOLOGIES[rng.randi_range(0,IDEOLOGIES.size()-2)]
+	var trait1:String=R.TRAITS[rng.randi_range(0,R.TRAITS.size()-1)]
+	var trait2:String=R.TRAITS[(R.TRAITS.find(trait1)+rng.randi_range(1,R.TRAITS.size()-1))%R.TRAITS.size()]
+	var p:Dictionary={"id":id,"name":R.NAMES[(id+rng.randi_range(0,23))%R.NAMES.size()]+" "+clans[clan_id].name,"realm":rid,"origin":rid,"identity":rid,"city":cid,"clan":clan_id,"age":age,"alive":true,"born":month-age,"job":"Criança" if age<15*12 else "Agricultor","skill":rng.randf_range(0.6,1.25),"traits":[trait1,trait2],"faith":faith,"ideology":ideology,"wealth":rng.randf_range(1,9),"health":100.0,"hunger":0.0,"rest":85.0,"mood":65.0,"loyalty":70.0,"devotion":rng.randf_range(20,90),"activity":"Chegando","tile":loc,"previous":loc,"spouse":0,"parents":[parent_a,parent_b],"children":[],"friends":{},"history":[date_label()+": chegou ao mundo."],"army":0,"last_birth":-24}
+	people[id]=p
+	r.people.append(id)
+	cities[cid].people.append(id)
+	clans[clan_id].members.append(id)
+	if clans[clan_id].founder==0:clans[clan_id].founder=id
+	for parent in [parent_a,parent_b]:
+		if parent>0 and people.has(parent):
+			people[parent].children.append(id)
+			memory(people[parent],"Nascimento de "+p.name)
+	if age>=15*12:p.job=choose_job(p)
+	return id
+
+func choose_job(p:Dictionary)->String:
+	# Distribution adapts to actual shortages, individual skill and political orientation.
+	var r:Dictionary=realms[p.realm]
+	if p.age<15*12:return "Criança"
+	if p.age>67*12:return "Ancião"
+	if p.army>0:return "Soldado"
+	var roll:=rng.randf()
+	if roll<0.35 or r.food<r.population*1.1:return "Agricultor"
+	if roll<0.49:return "Lenhador"
+	if roll<0.57:return "Mineiro"
+	if roll<0.67:return "Construtor"
+	if roll<0.77:return "Comerciante"
+	if roll<0.83 and p.devotion>45:return "Sacerdote"
+	if roll<0.83+R.political_model(r).military*0.42:return "Soldado"
+	return "Artesão"
+
+func memory(p:Dictionary,msg:String)->void:
+	p.history.push_front(date_label()+": "+msg)
+	if p.history.size()>24:p.history.resize(24)
+
+func choose_leader(rid:int)->int:
+	var best:=0
+	var score:float=-100
+	for pid in realms[rid].people:
+		var p:Dictionary=people[pid]
+		if not p.alive or p.age<18*12:continue
+		var v:float=p.loyalty*0.35+p.mood*0.2+p.skill*15+clans[p.clan].prestige*0.12
+		if "Ambicioso" in p.traits:v+=12
+		if v>score:score=v;best=pid
+	return best
+
+func recount(id:int)->void:
+	if not realms.has(id):return
+	var r:Dictionary=realms[id]
+	r.population=r.people.size()
+	r.houses=0
+	r.jobs={}
+	r.faith_counts={}
+	for pid in r.people:
+		var p:Dictionary=people[pid]
+		r.jobs[p.job]=int(r.jobs.get(p.job,0))+1
+		r.faith_counts[p.faith]=int(r.faith_counts.get(p.faith,0))+1
+	for cid in r.cities:
+		var c:Dictionary=cities[cid]
+		c.population=c.people.size()
+		r.houses+=int(c.buildings["Moradias"])
+		var infra:=0
+		for k in R.BUILDINGS:
+			if k not in ["Moradias","Campos"]:infra+=int(c.buildings[k])
+		c.level=R.level(c.population,infra)
+
+func demo()->void:
+	var specs:Array=[
+		{"name":"Valória","government":"Monarquia","economy":"Mista","ideology":"Tradicionalismo","religion":"Cristianismo","stance":"Defensiva","population":48},
+		{"name":"Irídia","government":"República","economy":"Mercado privado","ideology":"Liberalismo","religion":"Nenhuma","stance":"Expansionista","population":44},
+		{"name":"Auren","government":"Democracia","economy":"Planejada coletiva","ideology":"Socialismo","religion":"Politeísmo","stance":"Pacifista","population":40},
+		{"name":"Montara","government":"Governo militar","economy":"Mista","ideology":"Autoritarismo","religion":"Cristianismo","stance":"Militarista","population":46}]
+	for spec in specs:
+		var spots:Array=[]
+		for i in range(terrain.size()):
+			if terrain[i]!=1 or owners[i]!=0:continue
+			var far:=true
+			for r in realms.values():
+				if pos(i).distance_to(pos(r.capital))<11:far=false;break
+			if far:spots.append(i)
+		if not spots.is_empty():
+			create_realm(pos(spots[rng.randi_range(0,spots.size()-1)]),spec)
+
+func tick()->void:
+	month+=1
 	for id in realms.keys():
-		var r: Dictionary = realms[id]
-		if r.population <= 0:
-			continue
-		var pop: int = r.population
-		var land: Array = r.tiles
-		var plains := 0
-		var woods := 0
-		for i in land:
-			if terrain[i] == 1: plains += 1
-			if terrain[i] == 2: woods += 1
-		var old_food: float = r.food
-		var season := 0.65 if month % 12 in [0,1,11] else 1.12
-		var labor_factor := 1.14 if r.policy == "Alimentos" else 1.0
-		var produced := minf(float(pop) * 1.55, plains * 12.0 + woods * 5.0 + 10.0) * season * labor_factor
-		var needed := float(pop)
-		var deficit := maxf(0.0, needed - (old_food + produced))
-		r.food = clampf(old_food + produced - needed, 0.0, pop * 12.0)
-		r.last_food = produced - needed
-		r.wood += woods * 1.8 + 1.0
-		r.gold += pop * float(r.tax)
-		var pressure := 3.0 if r.tax > 0.25 else (0.5 if r.tax > 0.15 else -0.3)
-		r.stability = clampf(float(r.stability) + (0.65 if deficit == 0 else -5.0) - pressure, 0, 100)
-		var growth := 0
-		if deficit > 0:
-			growth = -mini(pop - 1, maxi(1, int(deficit / 5.0)))
-			if month % 3 == 0:
-				add_event("Escassez", "%s enfrenta falta de alimento" % r.name, "Produção %.0f, consumo %.0f, déficit %.0f; estabilidade caiu." % [produced,needed,deficit],[id])
-		elif r.food > pop * 2 and r.stability > 45 and month % 3 == 0:
-			growth = maxi(1, int(pop * 0.025))
-		r.population = maxi(1, pop + growth)
-		r.last_growth = growth
-		if r.houses * 8 < r.population and r.wood >= 10.0:
-			r.houses += 1
-			r.wood -= 10.0
-			add_event("Construção", "%s construiu moradias" % r.name, "Número de habitantes superou a capacidade das casas; 10 unidades de madeira usadas.",[id])
-		if month % 2 == 0 and r.food > r.population * 1.5 and r.wood >= 4 and r.stability > 35:
-			expand(id)
-		if month % 12 == 0:
-			add_event("Relatório", "%s encerrou o ano com %d habitantes" % [r.name,r.population], "Território: %d células; estoque de alimento: %.0f; estabilidade: %.0f." % [land.size(),r.food,r.stability],[id])
+		if not realms.has(id) or realms[id].people.is_empty():continue
+		people_cycle(id)
+		economy_cycle(id)
+		society_cycle(id)
+		recount(id)
+		if month%2==0 and realms[id].food>realms[id].population*0.8 and realms[id].wood>=4 and realms[id].stability>30:expand(id)
+		if month%(3 if realms[id].policy=="Infraestrutura" else 6)==0:develop_cities(id)
+	diplomacy_cycle()
+	war_cycle()
+	for id in realms.keys():
+		if not realms.has(id):continue
+		recount(id)
+		if month%6==0:politics_cycle(id)
+		if not realms.has(id):continue
+		if month%12==0:
+			var r:Dictionary=realms[id]
+			add_event("Relatório","%s: %d habitantes"%[r.name,r.population],"Território: %d regiões; alimento %.0f; estabilidade %.0f; %d assentamentos."%[r.tiles.size(),r.food,r.stability,r.cities.size()],[id])
 	changed.emit()
 
-func expand(id: int) -> bool:
-	if not realms.has(id): return false
-	var r: Dictionary = realms[id]
-	var frontier: Array = []
+func people_cycle(id:int)->void:
+	var r:Dictionary=realms[id]
+	var births:Array=[]
+	var deaths:Array=[]
+	var econ:Dictionary=R.economy_model(r.economy)
+	var pol:Dictionary=R.political_model(r)
+	var scarcity:float=clampf(1.0-r.food/maxf(1,r.population*1.1),0.0,1.0)
+	for pid in r.people.duplicate():
+		var p:Dictionary=people[pid]
+		p.age+=1
+		if p.age==15*12 or (p.age>=15*12 and p.army==0 and (month+pid)%18==0):
+			var job:=choose_job(p)
+			if job!=p.job:
+				p.job=job
+				memory(p,"Assumiu a função de "+job)
+		p.hunger=clampf(p.hunger+scarcity*15-7.0*(1.0-scarcity),0.0,100.0)
+		p.rest=clampf(85.0-rng.randf_range(0,14)-(15 if p.army>0 else 0),0,100)
+		var different:bool=p.faith!=r.religion and r.religion!="Nenhuma"
+		var oppression:float=(12.0 if r.religious_policy=="Culto obrigatório" else 2.0 if r.religious_policy=="Religião oficial" else 0.0) if different else 0.0
+		var mismatch:float=(1.0-pol.rights)*12.0 if p.ideology!=r.ideology else 0.0
+		var wealth:float=0.0 if p.age<15*12 else p.skill*(0.4+econ.private*1.1)*(1.0-r.tax)
+		p.wealth=clampf(p.wealth+wealth-0.5+econ.redistribution*0.25,0,10000)
+		var target:float=80.0-p.hunger*0.47-oppression-mismatch-r.tax*38.0+(econ.redistribution*8 if p.wealth<15 else 0)
+		if p.army>0:target-=8
+		if "Independente" in p.traits:target-=(1.0-pol.rights)*9
+		if "Piedoso" in p.traits and r.religious_policy!="Liberdade de culto" and different:target-=5
+		p.mood=clampf(lerpf(p.mood,target,0.12),0,100)
+		var loyalty_target:float=p.mood*0.62+r.legitimacy*0.38
+		if p.get("identity",p.origin)!=id:loyalty_target-=20
+		if "Leal" in p.traits:loyalty_target+=8
+		if "Ambicioso" in p.traits and p.wealth<10:loyalty_target-=7
+		p.loyalty=clampf(lerpf(p.loyalty,loyalty_target,0.1),0,100)
+		p.health=clampf(p.health+(1.8 if p.hunger<35 else -p.hunger*0.05),0,100)
+		if p.age>72*12:p.health=maxf(0,p.health-0.32-(p.age-72*12)*0.002)
+		if p.health<1 or (p.age>90*12 and rng.randf()<0.035):deaths.append(pid);continue
+		if p.army==0:work_and_move(p)
+		if (month+pid)%3==0:interact(p)
+		if (month+pid)%12==0 and different and p.devotion<45 and rng.randf()<0.10:
+			p.faith=r.religion
+			memory(p,"Adotou uma nova religião por convívio social.")
+		if (month+pid)%12==0 and p.ideology!=r.ideology and p.mood>65 and rng.randf()<0.12:
+			p.ideology=r.ideology
+			memory(p,"Passou a apoiar a ideologia predominante.")
+		if p.age>=18*12 and p.age<64*12 and p.spouse==0 and (month+pid)%6==0:try_marry(p)
+		if p.spouse>pid and people.has(p.spouse) and people[p.spouse].alive and people[p.spouse].realm==id and p.city==people[p.spouse].city and p.age>=18*12 and p.age<=44*12 and people[p.spouse].age<=48*12 and month-p.last_birth>=28 and month-people[p.spouse].last_birth>=28 and p.mood>55 and r.food>r.population*1.4 and rng.randf()<0.055:
+			births.append([pid,p.spouse])
+	for pid in deaths:kill_person(pid,"Idade ou saúde debilitada")
+	for pair in births:
+		if r.people.size()>=MAX_REALM or live_count()>=MAX_LIVE:break
+		if not people[pair[0]].alive or not people[pair[1]].alive:continue
+		var p:Dictionary=people[pair[0]]
+		var q:Dictionary=people[pair[1]]
+		p.last_birth=month;q.last_birth=month
+		var child:=spawn_person(id,p.city,p.clan,0,p.id,q.id)
+		add_event("Família","Nasceu "+people[child].name,"Família com estabilidade, recursos e vínculo entre os pais.",[id],[child,p.id,q.id])
+	r.last_growth=births.size()-deaths.size()
+	if not people.has(r.leader) or not people[r.leader].alive or people[r.leader].realm!=id:
+		r.leader=choose_leader(id)
+		if r.leader>0:
+			r.legitimacy=clampf(r.legitimacy-8,0,100)
+			add_event("Sucessão",people[r.leader].name+" assumiu "+r.name,"A liderança anterior ficou vaga; indicado entre os cidadãos adultos.",[id],[r.leader])
+	recount(id)
+
+func work_and_move(p:Dictionary)->void:
+	var r:Dictionary=realms[p.realm]
+	var c:Dictionary=cities[p.city]
+	var target:int=c.tile
+	var opts:Array=[]
+	for i in adjacent(c.tile):
+		if owners[i]==p.realm and habitable(i):opts.append(i)
+	if p.job in ["Agricultor","Lenhador","Mineiro"] and not opts.is_empty():
+		var fav:=2 if p.job=="Lenhador" else 1
+		var preferred:=opts.filter(func(x):return terrain[x]==fav)
+		if not preferred.is_empty():opts=preferred
+		target=opts[(p.id+month)%opts.size()]
+	elif p.job in ["Comerciante","Artesão","Construtor"] and not opts.is_empty():
+		target=opts[(p.id+month)%opts.size()]
+	p.previous=p.tile
+	# Individual movement is one adjacent owned tile toward the job, home or another building.
+	if owners[p.tile]!=p.realm:p.tile=c.tile
+	elif target!=p.tile:
+		var options:=adjacent(p.tile).filter(func(x):return owners[x]==p.realm and habitable(x))
+		options.sort_custom(func(a,b):return pos(a).distance_squared_to(pos(target))<pos(b).distance_squared_to(pos(target)))
+		if not options.is_empty() and pos(options[0]).distance_squared_to(pos(target))<pos(p.tile).distance_squared_to(pos(target)):p.tile=options[0]
+	var acts:Dictionary={"Agricultor":"Cultivando alimentos","Lenhador":"Coletando madeira","Mineiro":"Extraindo pedra","Construtor":"Erguendo construções","Comerciante":"Negociando produtos","Sacerdote":"Auxiliando a comunidade","Soldado":"Protegendo a cidade","Artesão":"Fabricando ferramentas","Criança":"Aprendendo e brincando","Ancião":"Convivendo com a família"}
+	p.activity=acts.get(p.job,"Descansando") if p.tile==target else "Caminhando para "+str(p.job).to_lower()
+
+func interact(p:Dictionary)->void:
+	var members:Array=cities[p.city].people
+	if members.size()<2:return
+	var other:int=members[rng.randi_range(0,members.size()-1)]
+	if other==p.id or not people.has(other) or not people[other].alive:return
+	var q:Dictionary=people[other]
+	if p.age<10*12 or q.age<10*12:return
+	var delta:float=2.0+(3 if p.faith==q.faith else 0)+(2 if "Sociável" in p.traits else 0)
+	if p.ideology!=q.ideology and p.mood<45:delta=-4.0
+	var bond:float=clampf(float(p.friends.get(other,0))+delta,-100,100)
+	p.friends[other]=bond
+	q.friends[p.id]=bond
+	if absf(bond)>30 and int(absf(bond))%15<6:
+		memory(p,("Amizade com " if bond>0 else "Rivalidade com ")+q.name)
+	if p.army==0 and q.army==0 and (month+p.id)%7==0:p.activity="Conversando com "+q.name
+
+func try_marry(p:Dictionary)->void:
+	if rng.randf()>0.38:return
+	var members:Array=cities[p.city].people
+	var candidates:Array=[]
+	for qid in members:
+		var q:Dictionary=people[qid]
+		if qid==p.id or q.spouse!=0 or q.age<18*12 or q.age>64*12 or q.clan==p.clan or abs(q.age-p.age)>18*12:continue
+		if q.army>0 or p.army>0:continue
+		candidates.append(qid)
+	if candidates.is_empty():return
+	var q:Dictionary=people[candidates[rng.randi_range(0,candidates.size()-1)]]
+	p.spouse=q.id;q.spouse=p.id
+	p.friends[q.id]=maxf(25,p.friends.get(q.id,0))
+	q.friends[p.id]=p.friends[q.id]
+	memory(p,"Casou-se com "+q.name);memory(q,"Casou-se com "+p.name)
+	add_event("Família",p.name+" e "+q.name+" se casaram","Compatibilidade, convivência e vínculo individual; os clãs permanecem identificáveis.",[p.realm],[p.id,q.id])
+
+func kill_person(pid:int,reason:String)->void:
+	if not people.has(pid) or not people[pid].alive:return
+	var p:Dictionary=people[pid]
+	p.alive=false
+	p.activity="Falecido"
+	memory(p,reason)
+	if p.spouse>0 and people.has(p.spouse):
+		people[p.spouse].spouse=0
+		memory(people[p.spouse],"Perdeu o cônjuge "+p.name)
+	if realms.has(p.realm):
+		realms[p.realm].people.erase(pid)
+		realms[p.realm].deceased+=1
+	if cities.has(p.city):cities[p.city].people.erase(pid)
+	if p.army>0 and armies.has(p.army):armies[p.army].soldiers.erase(pid)
+	p.army=0
+	if realms.has(p.realm) and (realms[p.realm].leader==pid or p.age<18*12):
+		add_event("Pessoa",p.name+" faleceu",reason,[p.realm],[pid])
+
+func economy_cycle(id:int)->void:
+	var r:Dictionary=realms[id]
+	var pop:int=r.people.size()
+	if pop==0:return
+	var model:Dictionary=R.economy_model(r.economy)
+	var workers:Dictionary={}
+	var land:=0
+	var fields:=0
+	var markets:=0
+	var temples:=0
+	for pid in r.people:
+		var p:Dictionary=people[pid]
+		if p.army>0:continue
+		workers[p.job]=float(workers.get(p.job,0.0))+p.skill*(1.0-p.hunger/150.0)
+	for cid in r.cities:
+		var c:Dictionary=cities[cid]
+		fields+=int(c.buildings["Campos"])
+		markets+=int(c.buildings["Mercado"])
+		temples+=int(c.buildings["Templo"])
+	for i in r.tiles:
+		if terrain[i]==1:land+=1
+	var season:float=0.75 if month%12 in [0,1,11] else 1.12
+	var food_produced:float=minf(float(workers.get("Agricultor",0))*6.9+fields*2.5,land*15.0+fields*8.0+20)*season*model.planning
+	if r.policy=="Alimentos":food_produced*=1.18
+	var consumed:float=pop*0.95
+	var deficit:float=maxf(0.0,consumed-r.food-food_produced)
+	r.food=clampf(r.food+food_produced-consumed,0,pop*15.0)
+	r.last_food=food_produced-consumed
+	r.wood+=float(workers.get("Lenhador",0))*1.3+0.5
+	r.stone+=float(workers.get("Mineiro",0))*0.8+0.25
+	r.tools+=float(workers.get("Artesão",0))*0.45
+	var income:float=pop*r.tax*0.9+float(workers.get("Comerciante",0))*model.trade*0.38+markets*0.8
+	var military_cost:float=0.0
+	for a in armies.values():
+		if a.realm==id:military_cost+=a.soldiers.size()*0.1
+	var welfare:float=minf(maxf(0,r.gold+income-military_cost),pop*0.04*model.redistribution*(1.8 if r.policy=="Assistência" else 1.0))
+	r.gold=maxf(0,r.gold+income-military_cost-welfare)
+	if deficit>0.5 and month%3==0:
+		add_event("Escassez",r.name+" não produziu alimento suficiente","Produção %.1f, consumo %.1f, déficit %.1f. Fome e satisfação individuais são afetadas."%[food_produced,consumed,deficit],[id])
+	var mood:=0.0
+	var loyalty:=0.0
+	for pid in r.people:
+		var p:Dictionary=people[pid]
+		if welfare>0 and p.wealth<12:p.wealth+=welfare/pop
+		mood+=p.mood
+		loyalty+=p.loyalty
+		if p.job=="Sacerdote" and temples>0:p.loyalty=clampf(p.loyalty+0.2,0,100)
+	mood/=pop
+	loyalty/=pop
+	var target:float=(mood*0.55+loyalty*0.45)-(15 if deficit>0 else 0)
+	r.stability=clampf(lerpf(r.stability,target,0.17),0,100)
+	r.legitimacy=clampf(lerpf(r.legitimacy,loyalty,0.035),0,100)
+	r.last_reason="Produção %.0f / consumo %.0f; satisfação %.0f; lealdade %.0f; gastos públicos %.1f; centralização %.0f%%."%[food_produced,consumed,mood,loyalty,welfare,R.political_model(r).centralization*100]
+
+func develop_cities(id:int)->void:
+	var r:Dictionary=realms[id]
+	for cid in r.cities.duplicate():
+		var c:Dictionary=cities[cid]
+		if c.people.is_empty():continue
+		var pop:int=c.people.size()
+		var b:Dictionary=c.buildings
+		var plan:Array=[]
+		if b["Moradias"]*6<pop:plan.append(["Moradias",10.0,0.0])
+		if r.last_food<pop*0.10 or b["Campos"]<ceili(pop/16.0):plan.append(["Campos",5.0,0.0])
+		if b["Serraria"]<1:plan.append(["Serraria",9.0,0.0])
+		if b["Mina"]<1 and pop>=30:plan.append(["Mina",5.0,5.0])
+		if b["Oficina"]<maxi(1,pop/40):plan.append(["Oficina",9.0,7.0])
+		if b["Mercado"]<maxi(1,pop/45):plan.append(["Mercado",14.0,5.0])
+		if r.religion!="Nenhuma" and b["Templo"]<maxi(1,pop/75):plan.append(["Templo",12.0,8.0])
+		if R.political_model(r).military>0.10 and b["Quartel"]<1:plan.append(["Quartel",12.0,7.0])
+		if pop>60 and b["Muralhas"]<1:plan.append(["Muralhas",5.0,20.0])
+		if plan.is_empty():continue
+		for p in plan:
+			if r.wood>=p[1] and r.stone>=p[2]:
+				r.wood-=p[1];r.stone-=p[2]
+				b[p[0]]+=1
+				add_event("Construção",c.name+" concluiu "+str(p[0]),"Demanda da população, recursos disponíveis e planejamento de "+r.name+".",[id])
+				break
+	if r.people.size()>=maxi(65,r.cities.size()*66) and r.tiles.size()>=r.cities.size()*10 and r.wood>=24 and r.food>=r.population*1.4:
+		var candidates:Array=[]
+		for i in r.tiles:
+			var distance:=1000.0
+			for cid in r.cities:distance=minf(distance,pos(i).distance_to(pos(cities[cid].tile)))
+			if distance>=3.0 and terrain[i]==1:candidates.append(i)
+		if not candidates.is_empty():
+			var i:int=candidates[rng.randi_range(0,candidates.size()-1)]
+			var city:=add_city(id,i,"%s %s"%[r.name,["do Norte","do Sul","Nova","do Vale","do Monte"][r.cities.size()%5]])
+			r.wood-=24
+			var moved:=0
+			var ordered:Array=r.people.duplicate()
+			ordered.sort_custom(func(a,b):return people[a].mood<people[b].mood)
+			for pid in ordered:
+				if moved>=mini(22,int(r.population*0.24)):break
+				var p:Dictionary=people[pid]
+				if p.army>0 or p.id==r.leader:continue
+				move_person(pid,id,city)
+				moved+=1
+				if p.spouse>0 and people[p.spouse].alive and people[p.spouse].realm==id and people[p.spouse].city!=city and people[p.spouse].army==0:
+					move_person(p.spouse,id,city);moved+=1
+			add_event("Colonização",cities[city].name+" surgiu","A população cresceu e %d habitantes migraram para um novo assentamento."%moved,[id])
+	recount(id)
+
+func expand(id:int)->bool:
+	if not realms.has(id):return false
+	var r:Dictionary=realms[id]
+	var frontier:Array=[]
 	for i in r.tiles:
 		for j in adjacent(i):
-			if owners[j] == 0 and terrain[j] in [1,2] and not frontier.has(j):
-				frontier.append(j)
-	if frontier.is_empty(): return false
-	var preferred := frontier.filter(func(i):return terrain[i] == 1)
-	var available := preferred if not preferred.is_empty() else frontier
-	var idx: int = available[rng.randi_range(0,available.size()-1)]
-	owners[idx] = id
-	r.tiles.append(idx)
-	r.wood = maxf(0, r.wood - 4.0)
-	add_event("Expansão", "%s expandiu suas fronteiras" % r.name, "Reserva alimentar e estabilidade permitiram ocupar uma região adjacente (%s)." % ("planície" if terrain[idx] == 1 else "floresta"),[id])
+			if owners[j]==0 and habitable(j) and not frontier.has(j):frontier.append(j)
+	if frontier.is_empty():return false
+	var preferred:=frontier.filter(func(i):return terrain[i]==1)
+	var available:=preferred if not preferred.is_empty() else frontier
+	var idx:int=available[rng.randi_range(0,available.size()-1)]
+	claim(id,idx)
+	r.wood=maxf(0,r.wood-4)
+	if month%6==0 or r.tiles.size()<10:
+		add_event("Expansão",r.name+" expandiu suas fronteiras","Alimento e estabilidade permitiram ocupar terra livre (%s)."%("planície" if terrain[idx]==1 else "floresta"),[id])
 	return true
 
-func set_policy(id: int, policy: String, tax: float) -> void:
-	if not realms.has(id) or controlled_id != id: return
-	var r: Dictionary = realms[id]
-	r.policy = policy
-	r.tax = clampf(tax,0,0.4)
-	add_event("Governo", "%s alterou suas políticas" % r.name, "Prioridade: %s; tributo: %.0f%%." % [policy, r.tax * 100.0],[id])
+func move_person(pid:int,new_realm:int,new_city:int)->void:
+	var p:Dictionary=people[pid]
+	if not p.alive:return
+	if realms.has(p.realm):realms[p.realm].people.erase(pid)
+	if cities.has(p.city):cities[p.city].people.erase(pid)
+	if p.army>0 and armies.has(p.army):armies[p.army].soldiers.erase(pid)
+	p.army=0
+	p.realm=new_realm;p.city=new_city;p.previous=cities[new_city].tile;p.tile=p.previous
+	if not realms[new_realm].people.has(pid):realms[new_realm].people.append(pid)
+	if not cities[new_city].people.has(pid):cities[new_city].people.append(pid)
+	memory(p,"Chegou a "+cities[new_city].name+" sob "+realms[new_realm].name)
+
+func pair_key(a:int,b:int)->String:return "%d:%d"%[mini(a,b),maxi(a,b)]
+func relation(a:int,b:int)->Dictionary:
+	var key:=pair_key(a,b)
+	if not relations.has(key):
+		relations[key]={"a":mini(a,b),"b":maxi(a,b),"opinion":0.0,"status":"Neutro","since":month,"until":0,"reason":"Primeiro contato.","trade":0.0,"battles":0,"attacker":0,"civil":false}
+	return relations[key]
+func border(a:int,b:int)->Array:
+	var out:Array=[]
+	if not realms.has(a) or not realms.has(b):return out
+	for i in realms[a].tiles:
+		for j in adjacent(i):
+			if owners[j]==b and not out.has(j):out.append(j)
+	return out
+func set_relation(a:int,b:int,status:String,reason:String="Decisão do jogador")->bool:
+	if a==b or not realms.has(a) or not realms.has(b) or status not in R.DIPLO:return false
+	var rel:=relation(a,b)
+	if rel.status==status:return false
+	if status=="Guerra":return declare_war(a,b,reason)
+	var previous:String=rel.status
+	rel.status=status
+	rel.since=month
+	rel.until=month+36 if status=="Trégua" else 0
+	rel.reason=reason
+	if previous=="Guerra":
+		demobilize_pair(a,b)
+		rel.status="Trégua"
+		rel.until=month+36
+		add_event("Paz",realms[a].name+" e "+realms[b].name+" encerraram a guerra",reason+"; fronteiras atuais foram mantidas.",[a,b])
+	else:add_event("Diplomacia","%s · %s: %s"%[realms[a].name,realms[b].name,status],reason,[a,b])
+	changed.emit()
+	return true
+
+func diplomacy_cycle()->void:
+	var ids:Array=realms.keys()
+	for r in realms.values():r.trade_income=0.0
+	for x in range(ids.size()):
+		for y in range(x+1,ids.size()):
+			var a:int=ids[x];var b:int=ids[y]
+			if not realms.has(a) or not realms.has(b):continue
+			var ra:Dictionary=realms[a];var rb:Dictionary=realms[b]
+			if ra.population==0 or rb.population==0:continue
+			var rel:=relation(a,b)
+			var touch:=not border(a,b).is_empty()
+			var same_ideology:bool=ra.ideology==rb.ideology
+			var model_a:Dictionary=R.economy_model(ra.economy);var model_b:Dictionary=R.economy_model(rb.economy)
+			var delta:float=0.45 if same_ideology else 0.18
+			if ra.stance in ["Pacifista","Defensiva"] or rb.stance in ["Pacifista","Defensiva"]:delta+=0.22
+			if rel.status in ["Comércio","Aliança"]:delta+=0.7
+			if touch and (ra.stance in ["Expansionista","Militarista"] or rb.stance in ["Expansionista","Militarista"]):delta-=1.5
+			if rel.status=="Guerra":delta=-1.5
+			if rel.status=="Trégua" and month>=rel.until:
+				rel.status="Neutro";rel.reason="A trégua expirou."
+			rel.opinion=clampf(rel.opinion+delta,-100,100)
+			if rel.status in ["Comércio","Aliança"] and month%3==0:
+				var amount:float=minf(ra.food*0.08,rb.food*0.08)*minf(model_a.trade,model_b.trade)
+				if amount>0:
+					var giver:Dictionary=ra if ra.food/ra.population>rb.food/rb.population else rb
+					var receiver:Dictionary=rb if giver.id==a else ra
+					var transfer:float=minf(amount,receiver.gold*0.7)
+					giver.food-=transfer;receiver.food+=transfer
+					giver.gold+=transfer*0.7;receiver.gold=maxf(0,receiver.gold-transfer*0.7)
+					giver.trade_income+=transfer*0.7
+					rel.trade=transfer
+					if month%12==0:add_event("Comércio",giver.name+" negociou com "+receiver.name,"Acordo ativo; %.1f alimentos trocados por %.1f moedas."%[transfer,transfer*0.7],[a,b])
+			if month%6!=0 or controlled_id in [a,b] or rel.status in ["Guerra","Trégua"]:continue
+			if rel.status=="Neutro" and rel.opinion>3 and rng.randf()<0.42:
+				set_relation(a,b,"Comércio","Interesse mútuo em recursos e relações estáveis.")
+			elif rel.status=="Comércio" and rel.opinion>35 and rng.randf()<0.25:
+				set_relation(a,b,"Aliança","Histórico comercial positivo e confiança diplomática.")
+			elif touch and rel.opinion<-17 and rel.status!="Aliança" and rng.randf()<0.42:
+				var attacker:=a if R.political_model(ra).military>=R.political_model(rb).military else b
+				var defender:=b if attacker==a else a
+				if realms[attacker].stance in ["Militarista","Expansionista"] and month-realms[attacker].last_war>40:
+					declare_war(attacker,defender,"Disputa fronteiriça acumulada, baixa confiança e política militar expansionista.")
+
+func declare_war(a:int,b:int,reason:String="Intervenção do jogador",civil:bool=false,call_allies:bool=true)->bool:
+	if a==b or not realms.has(a) or not realms.has(b):return false
+	var rel:=relation(a,b)
+	if rel.status=="Guerra":return false
+	if border(a,b).is_empty():
+		add_event("Diplomacia","Guerra não iniciada","Os reinos não têm fronteira terrestre comum neste protótipo.",[a,b])
+		return false
+	rel.status="Guerra";rel.since=month;rel.attacker=a;rel.reason=reason;rel.civil=civil;rel.battles=0
+	realms[a].last_war=month;realms[b].last_war=month
+	mobilize(a,b)
+	mobilize(b,a)
+	add_event("Guerra civil" if civil else "Guerra","%s declarou guerra a %s"%[realms[a].name,realms[b].name],reason,[a,b])
+	if call_allies and not civil:
+		for ally in realms.keys():
+			if ally in [a,b] or ally==controlled_id:continue
+			if relation(ally,b).status=="Aliança" and not border(ally,a).is_empty() and relation(ally,a).status!="Guerra":
+				declare_war(ally,a,"Cumprimento da aliança defensiva com "+realms[b].name,false,false)
+	changed.emit()
+	return true
+
+func mobilize(id:int,enemy:int)->int:
+	if not realms.has(id) or not realms.has(enemy):return 0
+	var r:Dictionary=realms[id]
+	for a in armies.values():
+		if a.realm==id and a.enemy==enemy:return a.id
+	var pool:Array=[]
+	for pid in r.people:
+		var p:Dictionary=people[pid]
+		if p.age>=18*12 and p.age<=62*12 and p.army==0 and p.id!=r.leader:pool.append(pid)
+	pool.sort_custom(func(a,b):return (20 if people[a].job=="Soldado" else 0)+people[a].loyalty*0.3>(20 if people[b].job=="Soldado" else 0)+people[b].loyalty*0.3)
+	var n:=mini(pool.size(),maxi(2,ceili(r.population*R.political_model(r).military*(1.25 if r.policy=="Defesa" else 1.0))))
+	if n==0:return 0
+	var aid:=next_army
+	next_army+=1
+	var roster:=pool.slice(0,n)
+	armies[aid]={"id":aid,"realm":id,"enemy":enemy,"soldiers":roster,"tile":r.capital,"previous":r.capital,"morale":65.0,"wins":0,"target":r.capital}
+	for pid in roster:
+		var p:Dictionary=people[pid]
+		p.army=aid;p.job="Soldado";p.activity="Mobilizado"
+		p.previous=r.capital;p.tile=r.capital
+		memory(p,"Recrutado pelo exército de "+r.name)
+	add_event("Exército","%s mobilizou %d soldados"%[r.name,n],"Recrutamento de cidadãos existentes; mão de obra e tesouro são afetados.",[id,enemy])
+	return aid
+
+func demobilize_pair(a:int,b:int)->void:
+	for aid in armies.keys():
+		var army:Dictionary=armies[aid]
+		if (army.realm==a and army.enemy==b) or (army.realm==b and army.enemy==a):dissolve_army(aid)
+func dissolve_army(aid:int)->void:
+	if not armies.has(aid):return
+	for pid in armies[aid].soldiers:
+		if people.has(pid) and people[pid].alive:
+			var p:Dictionary=people[pid]
+			p.army=0;p.job=choose_job(p);p.tile=cities[p.city].tile;p.previous=p.tile
+			memory(p,"Desmobilizado e voltou à vida civil.")
+	armies.erase(aid)
+
+func path_step(start:int,dst:int,id:int)->int:
+	# Breadth-first path along a kingdom's own territory. No teleport across sea.
+	if start==dst:return start
+	var queue:Array=[start]
+	var prev:Dictionary={start:-1}
+	var head:=0
+	while head<queue.size():
+		var i:int=queue[head];head+=1
+		for j in adjacent(i):
+			if prev.has(j) or (owners[j]!=id and j!=dst):continue
+			prev[j]=i
+			if j==dst:
+				var k:int=j
+				while prev[k]!=start and prev[k]!=-1:k=prev[k]
+				return k
+			queue.append(j)
+	return start
+
+func war_cycle()->void:
+	for key in relations.keys():
+		var rel:Dictionary=relations[key]
+		if rel.status!="Guerra":continue
+		var a:int=rel.a;var b:int=rel.b
+		if not realms.has(a) or not realms.has(b):
+			rel.status="Encerrada";continue
+		if border(a,b).is_empty():
+			set_relation(a,b,"Trégua","O conflito perdeu a fronteira terrestre comum.");continue
+		if month%6==0: mobilize(a,b);mobilize(b,a)
+		var found:Dictionary={}
+		for aid in armies.keys():
+			var army:Dictionary=armies[aid]
+			if army.soldiers.is_empty():dissolve_army(aid);continue
+			if not ((army.realm==a and army.enemy==b) or (army.realm==b and army.enemy==a)):continue
+			found[army.realm]=aid
+			var r:Dictionary=realms[army.realm]
+			var e:Dictionary=realms[army.enemy]
+			var targets:=border(army.realm,army.enemy)
+			if targets.is_empty():continue
+			targets.sort_custom(func(x,y):return pos(x).distance_to(pos(e.capital))<pos(y).distance_to(pos(e.capital)))
+			army.target=targets[0]
+			army.previous=army.tile
+			var contact:=adjacent(army.target).filter(func(i):return owners[i]==army.realm)
+			if not contact.is_empty():
+				contact.sort_custom(func(x,y):return pos(x).distance_to(pos(army.tile))<pos(y).distance_to(pos(army.tile)))
+				if owners[army.tile]!=army.realm:army.tile=r.capital
+				army.tile=path_step(army.tile,contact[0],army.realm)
+			army.morale=clampf(army.morale+(1.5 if r.food>r.population else -4.0),10,100)
+			r.food=maxf(0,r.food-army.soldiers.size()*0.25)
+			for pid in army.soldiers:
+				people[pid].previous=people[pid].tile;people[pid].tile=army.tile;people[pid].activity="Em campanha militar"
+		if month%2!=0:continue
+		var ra:Dictionary=realms[a];var rb:Dictionary=realms[b]
+		if found.is_empty():
+			set_relation(a,b,"Trégua","Nenhum lado conseguiu manter forças mobilizadas.");continue
+		var power_a:float=army_strength(found.get(a,0))
+		var power_b:float=army_strength(found.get(b,0))
+		if power_a+power_b<=0:continue
+		var winner:int=a if rng.randf()<power_a/(power_a+power_b) else b
+		var loser:int=b if winner==a else a
+		if not found.has(winner):continue
+		var w:Dictionary=armies[found[winner]]
+		if not adjacent(w.target).has(w.tile):continue
+		var tile:int=w.target
+		if owners[tile]!=loser:continue
+		var score:float=maxf(power_a,power_b)/maxf(1,minf(power_a,power_b))
+		if found.has(loser):battle_losses(found[loser],mini(3,maxi(1,int(score*0.8))))
+		battle_losses(found[winner],1 if rng.randf()<0.45 else 0)
+		if not armies.has(w.id):continue
+		w.wins+=1
+		rel.battles+=1
+		transfer_tile(tile,winner,loser)
+		add_event("Batalha","%s conquistou uma região de %s"%[realms[winner].name,realms[loser].name if realms.has(loser) else "um reino derrotado"],"Forças relativas: %.1f contra %.1f. Fronteira transferida; habitantes e história são preservados."%[power_a,power_b],[winner,loser])
+		if not realms.has(loser):continue
+		if month-rel.since>=84 and rel.battles>=4:
+			set_relation(a,b,"Trégua","Desgaste do conflito e tentativa de estabilizar a economia.")
+		elif (ra.food<ra.population*0.1 or rb.food<rb.population*0.1) and month-rel.since>18:
+			set_relation(a,b,"Trégua","Escassez de alimentos e custos do conflito.")
+
+func army_strength(aid:int)->float:
+	if not armies.has(aid):return 0.0
+	var a:Dictionary=armies[aid]
+	var r:Dictionary=realms[a.realm]
+	var training:float=1.0+minf(0.5,r.tools/maxf(1,a.soldiers.size())*0.02)
+	return a.soldiers.size()*(a.morale/100.0)*training
+func battle_losses(aid:int,n:int)->void:
+	if not armies.has(aid):return
+	for k in range(mini(n,armies[aid].soldiers.size())):
+		if armies[aid].soldiers.is_empty():break
+		var pid:int=armies[aid].soldiers.back()
+		# Abstract losses; the persistent person record remains available.
+		kill_person(pid,"Perdido durante uma batalha.")
+	if armies[aid].soldiers.is_empty():dissolve_army(aid)
+
+func transfer_tile(tile:int,to:int,from:int)->void:
+	if not realms.has(to) or not realms.has(from) or owners[tile]!=from:return
+	var old:Dictionary=realms[from]
+	var new:Dictionary=realms[to]
+	old.tiles.erase(tile);claim(to,tile)
+	for a in armies.values():
+		if a.realm==from and a.tile==tile:
+			a.tile=old.capital if old.capital!=tile else (old.tiles[0] if not old.tiles.is_empty() else tile)
+			a.previous=a.tile
+	for cid in old.cities.duplicate():
+		if cities[cid].tile==tile:
+			transfer_city(cid,to,from)
+	if old.tiles.is_empty():
+		annex_realm(from,to)
+		return
+	if old.capital==tile:
+		old.capital=cities[old.cities[0]].tile if not old.cities.is_empty() else old.tiles[0]
+	if old.cities.is_empty():
+		# Losing the last settlement ends effective sovereignty.
+		annex_realm(from,to)
+		return
+	recount(from);recount(to)
+
+func transfer_city(cid:int,to:int,from:int)->void:
+	var c:Dictionary=cities[cid]
+	var source:Dictionary=realms[from]
+	var target:Dictionary=realms[to]
+	source.cities.erase(cid)
+	target.cities.append(cid);c.realm=to;c.unrest=minf(100,c.unrest+34)
+	c.history.push_front(date_label()+": transferida de "+source.name+" para "+target.name)
+	for pid in c.people.duplicate():
+		move_person(pid,to,cid)
+		people[pid].loyalty=maxf(5,people[pid].loyalty-22)
+	add_event("Conquista",c.name+" passou a "+target.name,"Autoridade mudou de "+source.name+"; cultura, famílias e religião dos habitantes continuam.",[to,from])
+	if source.leader not in source.people:source.leader=choose_leader(from)
+	recount(from);recount(to)
+
+func annex_realm(from:int,to:int)->void:
+	if not realms.has(from) or not realms.has(to) or from==to:return
+	var old:Dictionary=realms[from];var new:Dictionary=realms[to]
+	var old_name:String=old.name
+	for i in old.tiles.duplicate():claim(to,i)
+	for cid in old.cities.duplicate():transfer_city(cid,to,from)
+	if new.cities.is_empty():add_city(to,new.capital,new.name+" Alta")
+	for pid in old.people.duplicate():move_person(pid,to,new.cities[0])
+	new.food+=old.food;new.wood+=old.wood;new.stone+=old.stone;new.gold+=old.gold;new.tools+=old.tools
+	for aid in armies.keys():
+		if armies[aid].realm==from or armies[aid].enemy==from:dissolve_army(aid)
+	for key in relations.keys():
+		if relations[key].a==from or relations[key].b==from:
+			relations[key].status="Encerrada"
+	if controlled_id==from:controlled_id=0
+	realms.erase(from)
+	recount(to)
+	add_event("Anexação",old_name+" deixou de existir como reino independente","Último centro político perdido; pessoas, cidades e reservas incorporadas a "+new.name+".",[from,to])
+
+func society_cycle(id:int)->void:
+	var r:Dictionary=realms[id]
+	var factions:Dictionary={"Lealistas":{"support":0,"members":[],"reason":"Apoio à ordem vigente"},"Reformistas":{"support":0,"members":[],"reason":"Insatisfação com governo, direitos ou economia"},"Separatistas":{"support":0,"members":[],"reason":"Identidade política anterior e baixa lealdade"}}
+	for cid in r.cities:
+		var c:Dictionary=cities[cid]
+		var stress:=0.0
+		for pid in c.people:
+			var p:Dictionary=people[pid]
+			var name: String="Lealistas"
+			if p.get("identity",p.origin)!=id and p.loyalty<66:name="Separatistas"
+			elif p.mood<55 or (p.ideology!=r.ideology and p.loyalty<62):name="Reformistas"
+			factions[name].members.append(pid)
+			stress+=100-p.mood+(26 if p.get("identity",p.origin)!=id else 0)
+		c.unrest=clampf(lerpf(c.unrest,stress/maxf(1,c.people.size()),0.18),0,100)
+	for k in factions:
+		factions[k].support=factions[k].members.size()
+	r.factions=factions
+	for cid in clans:
+		# Prestige derives from public roles and wealth, independent of political allegiance.
+		var clan:Dictionary=clans[cid]
+		if clan.origin!=id:continue
+		var prestige:=0.0
+		for pid in clan.members:
+			if people.has(pid) and people[pid].alive:
+				prestige+=sqrt(people[pid].wealth)*0.08
+				if people[pid].id==r.leader:prestige+=18
+				if people[pid].job=="Sacerdote":prestige+=2.5
+		clan.prestige=prestige
+
+func politics_cycle(id:int)->void:
+	if not realms.has(id):return
+	var r:Dictionary=realms[id]
+	if id!=controlled_id:
+		var desired: String="Equilibrada"
+		var at_war:=false
+		for rel in relations.values():
+			if rel.status=="Guerra" and id in [rel.a,rel.b]:at_war=true
+		if r.food<r.population*1.35:desired="Alimentos"
+		elif at_war:desired="Defesa"
+		elif r.stability<50:desired="Assistência"
+		elif r.wood>r.population*3:desired="Infraestrutura"
+		if desired!=r.policy:
+			r.policy=desired
+			add_event("Governo",r.name+" mudou a prioridade para "+desired,"Decisão autônoma baseada em estoques, conflito, obras e estabilidade.",[id])
+	if not people.has(r.leader) or not people[r.leader].alive:
+		r.leader=choose_leader(id)
+	if r.government in ["Democracia","República"] and month-r.last_election>=48:
+		var former:int=r.leader
+		r.leader=choose_leader(id);r.last_election=month;r.legitimacy=minf(100,r.legitimacy+5)
+		if r.leader>0:
+			add_event("Eleição",r.name+" elegeu "+people[r.leader].name,"Prestígio, competências e apoio dos cidadãos definiram a liderança." if former!=r.leader else "O governo atual recebeu novo mandato.",[id],[r.leader])
+	if month-r.last_revolt<48 or r.population<18:return
+	var separatists:int=int(r.factions.get("Separatistas",{}).get("support",0))
+	var reformists:int=int(r.factions.get("Reformistas",{}).get("support",0))
+	var unrest:=0.0
+	for cid in r.cities:unrest=maxf(unrest,cities[cid].unrest)
+	if separatists>=maxi(5,ceili(r.population*0.18)) and unrest>43 and rng.randf()<0.60:
+		start_revolt(id,"Identidade anterior, baixa lealdade e %d habitantes separatistas; tensões regionais %.0f/100."%[separatists,unrest])
+	elif reformists>=maxi(7,ceili(r.population*0.33)) and r.stability<51 and rng.randf()<0.37:
+		if r.government in ["Democracia","República"]:
+			var old_ideology:String=r.ideology
+			var supporter:int=r.factions["Reformistas"].members[0]
+			r.ideology=people[supporter].ideology
+			r.tax=maxf(0.04,r.tax-0.025);r.legitimacy=minf(100,r.legitimacy+6);r.last_revolt=month
+			add_event("Reforma",r.name+" aprovou reformas políticas","Pressão reformista e instituições representativas; ideologia anterior "+old_ideology+", atual "+r.ideology+".",[id])
+		elif unrest>50:
+			start_revolt(id,"Crise de legitimidade, oposição reformista (%d pessoas) e baixa estabilidade %.0f/100."%[reformists,r.stability])
+
+func start_revolt(id:int,reason:String="Intervenção do observador")->int:
+	if not realms.has(id):return 0
+	var old:Dictionary=realms[id]
+	if old.population<12 or old.tiles.size()<4:return 0
+	var rebellious_city:=0
+	var highest:float=-1
+	for cid in old.cities:
+		if old.cities.size()<=1:break
+		if cities[cid].tile==old.capital:continue
+		if cities[cid].unrest>highest:
+			rebellious_city=cid;highest=cities[cid].unrest
+	var pivot:int=old.capital
+	if rebellious_city>0:pivot=cities[rebellious_city].tile
+	else:
+		var candidates:Array=old.tiles.filter(func(x):return x!=old.capital)
+		candidates.sort_custom(func(a,b):return pos(a).distance_squared_to(pos(old.capital))>pos(b).distance_squared_to(pos(old.capital)))
+		if candidates.is_empty():return 0
+		pivot=candidates[0]
+	var spec:Dictionary=old.duplicate()
+	spec.government="República" if old.government!="República" else "Monarquia"
+	var origin_name:String=old.name
+	if rebellious_city>0:
+		var origin_id:int=cities[rebellious_city].origin
+		if origin_id!=id:
+			origin_name=cities[rebellious_city].name.split(" ")[0]
+	var rebel:=make_realm(origin_name+" Livre",spec,pivot)
+	var r:Dictionary=realms[rebel]
+	r.stability=58.0;r.legitimacy=55.0;r.last_revolt=month
+	var target_size:=clampi(ceili(old.tiles.size()*0.30),1,old.tiles.size()-1)
+	var queue:Array=[pivot]
+	var picked:Array=[]
+	while not queue.is_empty() and picked.size()<target_size:
+		var i:int=queue.pop_front()
+		if owners[i]!=id or i==old.capital or picked.has(i):continue
+		picked.append(i)
+		for j in adjacent(i):
+			if owners[j]==id and not picked.has(j):queue.append(j)
+	if picked.is_empty():realms.erase(rebel);return 0
+	for i in picked:old.tiles.erase(i);claim(rebel,i)
+	for cid in old.cities.duplicate():
+		if cities[cid].tile in picked:transfer_city(cid,rebel,id)
+	var city:int=0
+	if r.cities.is_empty():city=add_city(rebel,pivot,r.name+" Capital")
+	else:city=r.cities[0]
+	var candidates:Array=old.people.duplicate()
+	candidates.sort_custom(func(a,b):return people[a].loyalty<people[b].loyalty)
+	var target_pop:=maxi(5,ceili(old.population*0.27))
+	for p in candidates:
+		if r.people.size()>=target_pop:break
+		if old.people.size()<=4:break
+		if p==old.leader:continue
+		move_person(p,rebel,city)
+		people[p].loyalty=62
+		people[p].identity=rebel
+	var fractions:float=clampf(float(r.people.size())/maxf(1,old.people.size()+r.people.size()),0.1,0.55)
+	for resource in ["food","wood","stone","gold","tools"]:
+		var share:float=old[resource]*fractions
+		old[resource]-=share;r[resource]+=share
+	for pid in r.people:people[pid].identity=rebel
+	r.leader=choose_leader(rebel)
+	old.last_revolt=month;old.legitimacy=maxf(0,old.legitimacy-12)
+	recount(rebel);recount(id)
+	add_event("Revolução",r.name+" declarou independência de "+old.name,reason+"; nova liderança, população e fronteira foram criadas.",[id,rebel],[r.leader])
+	declare_war(rebel,id,reason,true)
+	changed.emit()
+	return rebel
+
+func set_policy(id:int,policy:String,tax:float)->void:
+	if not realms.has(id) or controlled_id!=id:return
+	var r:Dictionary=realms[id]
+	r.policy=policy if policy in R.BUDGETS else "Equilibrada"
+	r.tax=clampf(tax,0,0.4)
+	add_event("Governo",r.name+" alterou suas políticas","Prioridade: %s; tributo: %.0f%%."%[r.policy,r.tax*100],[id])
 	changed.emit()
 
-func set_profile(id: int, spec: Dictionary) -> void:
-	if not realms.has(id): return
-	var r: Dictionary = realms[id]
-	for key in ["government","economy","ideology","religion","stance"]:
-		r[key] = str(spec.get(key,r[key]))
-	add_event("Intervenção", "Perfil de %s foi alterado" % r.name, "O observador definiu %s, %s e religião oficial %s." % [r.government,r.ideology,r.religion],[id])
+func set_profile(id:int,spec:Dictionary)->void:
+	if not realms.has(id):return
+	var r:Dictionary=realms[id]
+	for key in ["government","economy","ideology","religion","religious_policy","stance"]:r[key]=str(spec.get(key,r[key]))
+	add_event("Intervenção","Perfil de "+r.name+" foi alterado","Regime %s; economia %s; ideologia %s; religião %s (%s); postura %s. As crenças individuais não foram substituídas."%[r.government,r.economy,r.ideology,r.religion,r.religious_policy,r.stance],[id])
 	changed.emit()
 
-func save_to(path: String) -> Error:
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null: return FileAccess.get_open_error()
-	# store_var preserves integer dictionary keys and RNG state.
-	f.store_var({"version":1,"seed":seed_value,"month":month,"terrain":terrain,"owners":owners,"realms":realms,"chronicle":chronicle,"next_id":next_id,"controlled_id":controlled_id,"rng_state":rng.state})
+func save_to(path:String)->Error:
+	var f:=FileAccess.open(path,FileAccess.WRITE)
+	if f==null:return FileAccess.get_open_error()
+	f.store_var({"version":2,"seed":seed_value,"month":month,"terrain":terrain,"owners":owners,"realms":realms,"people":people,"cities":cities,"clans":clans,"relations":relations,"armies":armies,"chronicle":chronicle,"next_id":next_id,"next_person":next_person,"next_city":next_city,"next_clan":next_clan,"next_army":next_army,"controlled_id":controlled_id,"rng_state":rng.state})
 	return OK
-
-func load_from(path: String) -> Error:
-	if not FileAccess.file_exists(path): return ERR_FILE_NOT_FOUND
-	var f := FileAccess.open(path,FileAccess.READ)
-	if f == null: return FileAccess.get_open_error()
-	var data = f.get_var(false)
-	if not data is Dictionary or data.get("version") != 1: return ERR_FILE_UNRECOGNIZED
-	if not data.get("terrain") is Array or not data.get("owners") is Array or data.terrain.size() != WIDTH * HEIGHT or data.owners.size() != WIDTH * HEIGHT or not data.get("realms") is Dictionary or not data.get("chronicle") is Array: return ERR_FILE_CORRUPT
-	for key in ["seed","month","next_id","controlled_id","rng_state"]:
-		if not data.has(key): return ERR_FILE_CORRUPT
-	seed_value = data.seed
-	month = data.month
-	terrain = data.terrain
-	owners = data.owners
-	realms = data.realms
-	chronicle = data.chronicle
-	next_id = data.next_id
-	controlled_id = data.controlled_id
-	rng.seed = seed_value
-	rng.state = data.rng_state
+func load_from(path:String)->Error:
+	if not FileAccess.file_exists(path):return ERR_FILE_NOT_FOUND
+	var f:=FileAccess.open(path,FileAccess.READ)
+	if f==null:return FileAccess.get_open_error()
+	var d=f.get_var(false)
+	if not d is Dictionary or d.get("version")!=2:return ERR_FILE_UNRECOGNIZED
+	if not d.get("terrain") is Array or not d.get("owners") is Array or d.terrain.size()!=WIDTH*HEIGHT or d.owners.size()!=WIDTH*HEIGHT:return ERR_FILE_CORRUPT
+	for k in ["realms","people","cities","clans","relations","armies"]:
+		if not d.get(k) is Dictionary:return ERR_FILE_CORRUPT
+	if not d.get("chronicle") is Array:return ERR_FILE_CORRUPT
+	for k in ["seed","month","next_id","next_person","next_city","next_clan","next_army","controlled_id","rng_state"]:
+		if not d.has(k):return ERR_FILE_CORRUPT
+	seed_value=d.seed;month=d.month;terrain=d.terrain;owners=d.owners;realms=d.realms;people=d.people;cities=d.cities;clans=d.clans;relations=d.relations;armies=d.armies;chronicle=d.chronicle
+	next_id=d.next_id;next_person=d.next_person;next_city=d.next_city;next_clan=d.next_clan;next_army=d.next_army;controlled_id=d.controlled_id
+	rng.seed=seed_value;rng.state=d.rng_state
 	changed.emit()
 	return OK
