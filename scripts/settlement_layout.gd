@@ -2,8 +2,8 @@ class_name SettlementLayout
 extends RefCounted
 ## Shared deterministic town plan. Every displayed plot is a real count from a city's ledger.
 ## The simulation and the renderer use the same plan for residence and employment.
-const JOB_SITE:={"Agricultor":"Campos","Lenhador":"Serraria","Mineiro":"Mina","Artesão":"Oficina","Construtor":"Oficina","Comerciante":"Mercado","Sacerdote":"Templo","Soldado":"Quartel"}
-const ORDER:=["Campos","Serraria","Mina","Moradias","Mercado","Templo","Oficina","Quartel"]
+const JOB_SITE:={"Agricultor":"Campos","Lenhador":"Serraria","Mineiro":"Mina","Artesão":"Oficina","Construtor":"Oficina","Comerciante":"Mercado","Sacerdote":"Templo","Soldado":"Quartel","Ferreiro":"Ferraria"}
+const ORDER:=["Campos","Serraria","Mina","Moradias","Mercado","Templo","Oficina","Quartel","Ferraria"]
 const OFFSETS:=[Vector2(.24,.24),Vector2(.76,.24),Vector2(.24,.76),Vector2(.76,.76)]
 const CIVIL_CAPACITY:=6
 
@@ -97,7 +97,9 @@ static func build(w)->Dictionary:
 					site.entry=site.point+Vector2(0,site.size*.44)
 		# Route along real same-realm tiles from the city center to every occupied plot.
 		var edges:Dictionary={}
-		for tile in reserved:
+		var road_tiles:Array=reserved.keys()
+		road_tiles.sort()
+		for tile in road_tiles:
 			if reserved[tile].is_empty():continue
 			var cur:int=tile
 			while result.parents.has(cur) and result.parents[cur]>=0:

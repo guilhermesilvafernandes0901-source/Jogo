@@ -14,7 +14,7 @@ func _initialize()->void:
 	check(img.get_data()==again.get_data(),"arte procedural determinística")
 	var different:=Art.terrain_image(world.terrain,world.WIDTH,world.HEIGHT,world.seed_value+1)
 	check(img.get_data()!=different.get_data(),"variação visual por seed")
-	var atlas:=Image.create_empty(32*12,32*2,false,Image.FORMAT_RGBA8)
+	var atlas:=Image.create_empty(32*12,32*3,false,Image.FORMAT_RGBA8)
 	atlas.fill(Color("#263b34"))
 	var idx:=0
 	for b in SocietyRules.BUILDINGS:
@@ -30,6 +30,16 @@ func _initialize()->void:
 		idx+=1
 	check(Art.building("Campos",Color.WHITE,0).get_data()!=Art.building("Campos",Color.WHITE,3).get_data(),"lavouras sazonais")
 	check(Art.person(Color.WHITE,"Agricultor",3,0,false).get_data()!=Art.person(Color.WHITE,"Agricultor",4,0,false).get_data(),"animação de trabalho")
+	var archer:=Art.person(Color.WHITE,"Soldado",1,0,false,{"weapon":"Arco","shield":false,"armor":false})
+	var swordsman:=Art.person(Color.WHITE,"Soldado",1,0,false,{"weapon":"Espada","shield":true,"armor":true})
+	check(archer.get_data()!=swordsman.get_data(),"armas e armadura desenhadas separadamente")
+	check(Art.building("Ferraria",Color.WHITE).get_data()!=Art.building("Oficina",Color.WHITE).get_data(),"visual próprio da ferraria")
+	idx=0
+	for weapon in ["Milícia","Espada","Lança","Machado","Arco","Besta"]:
+		for armored in [false,true]:
+			var soldier:=Art.person(Color("#dba866"),"Soldado",1,idx%4,false,{"weapon":weapon,"shield":armored and weapon not in ["Arco","Besta"],"armor":armored})
+			atlas.blend_rect(soldier,Rect2i(Vector2i.ZERO,soldier.get_size()),Vector2i(idx*32,64))
+			idx+=1
 	if "--preview" in OS.get_cmdline_user_args():
 		img.resize(768,491,Image.INTERPOLATE_NEAREST)
 		img.save_png("user://genesis_terrain_preview.png")

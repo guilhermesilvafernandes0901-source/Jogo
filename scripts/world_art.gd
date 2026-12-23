@@ -202,6 +202,12 @@ static func building(kind:String,c:Color,season:int=1)->Image:
 			box(i,24,3,4,12,Color("#626e67"));box(i,23,2,6,3,STONE)
 			box(i,5,25,8,3,Color("#555e55"));box(i,7,22,4,3,Color("#9ea49a"))
 			pix(i,24,1,Color("#b2b9ae70"))
+		"Ferraria":
+			house(i,Color("#695d50"))
+			box(i,22,2,6,15,Color("#626862"));box(i,21,1,8,3,Color("#a1a398"))
+			box(i,7,17,10,10,INK);box(i,9,19,6,7,Color("#ae5d36"));box(i,11,22,3,4,Color("#f0bd58"))
+			box(i,21,25,9,3,Color("#4f5955"));box(i,23,22,5,3,STONE);box(i,25,28,2,2,INK)
+			pix(i,24,0,Color("#bbbdbb88"))
 		"Mercado":
 			box(i,4,15,24,2,TIMBER);box(i,4,16,2,13,TIMBER);box(i,26,16,2,13,TIMBER)
 			poly(i,PackedVector2Array([Vector2(3,15),Vector2(6,7),Vector2(26,7),Vector2(29,15)]),Color("#e5c38d"))
@@ -228,7 +234,7 @@ static func building(kind:String,c:Color,season:int=1)->Image:
 		_:house(i,c)
 	return i
 
-static func person(c:Color,job:String,step:int,skin:int,child:bool)->Image:
+static func person(c:Color,job:String,step:int,skin:int,child:bool,gear:Dictionary={})->Image:
 	var i:=_sprite()
 	var skins:=[Color("#e4ba8c"),Color("#d29f73"),Color("#a57454"),Color("#f0cfaa")]
 	var face:Color=skins[skin%skins.size()]
@@ -242,7 +248,7 @@ static func person(c:Color,job:String,step:int,skin:int,child:bool)->Image:
 	box(i,11,6+shift,2,3,hair);pix(i,18,10+shift,Color("#493d34"));pix(i,19,12+shift,face.darkened(.16))
 	# Civilian clothes are muted by profession; the kingdom color is a small sash.
 	# Soldiers retain the recognizable realm uniform.
-	var clothes:Dictionary={"Agricultor":Color("#9a9566"),"Lenhador":Color("#6d8356"),"Mineiro":Color("#78817d"),"Construtor":Color("#a28d67"),"Artesão":Color("#987956"),"Comerciante":Color("#78939b"),"Sacerdote":Color("#d1c8aa"),"Criança":Color("#bd9b68"),"Ancião":Color("#928375")}
+	var clothes:Dictionary={"Agricultor":Color("#9a9566"),"Lenhador":Color("#6d8356"),"Mineiro":Color("#78817d"),"Construtor":Color("#a28d67"),"Artesão":Color("#987956"),"Ferreiro":Color("#675e57"),"Comerciante":Color("#78939b"),"Sacerdote":Color("#d1c8aa"),"Criança":Color("#bd9b68"),"Ancião":Color("#928375")}
 	var garment:Color=clothes.get(job,c).lightened(float(skin%4-1)*.035)
 	box(i,9,15+shift,15,9-shift,INK);box(i,10,15+shift,13,8-shift,garment)
 	box(i,10,16+shift,4,7-shift,garment.darkened(.22));box(i,14,21,9,2,TIMBER)
@@ -262,11 +268,26 @@ static func person(c:Color,job:String,step:int,skin:int,child:bool)->Image:
 		"Sacerdote":
 			box(i,14,15+shift,5,9-shift,Color("#ece0c4"))
 		"Soldado":
-			box(i,11,4+shift,11,4,Color("#8a9a91"));box(i,26,10,2,15,Color("#ddd9c8"))
-			box(i,6,17,6,9,c.darkened(.35));box(i,8,18,2,5,c.lightened(.2))
+			box(i,11,4+shift,11,4,Color("#8a9a91"))
+			var weapon:String=gear.get("weapon","Espada")
+			if gear.get("armor",false):
+				box(i,11,15,11,8,Color("#9ca8a2"));box(i,12,16,2,6,Color("#697872"));pix(i,19,17,c)
+			match weapon:
+				"Lança":
+					box(i,26,3,1,24,TIMBER);box(i,25,2,3,5,Color("#dfddd0"))
+				"Arco","Besta":
+					box(i,26,7,1,17,Color("#d0b185"));box(i,28,10,2,11,TIMBER);box(i,26,7,3,1,TIMBER);box(i,26,23,3,1,TIMBER)
+					if weapon=="Besta":box(i,23,16,9,2,STONE);box(i,27,15,1,7,TIMBER)
+				"Machado":
+					box(i,26,9,2,16,TIMBER);box(i,23,8,7,5,Color("#b9c0bc"))
+				"Milícia":
+					box(i,26,10,2,15,TIMBER)
+				_:box(i,26,8,2,15,Color("#ddd9c8"));box(i,24,21,6,2,TIMBER)
+			if gear.get("shield",gear.is_empty()):
+				box(i,6,17,6,9,c.darkened(.35));box(i,8,18,2,5,c.lightened(.2))
 		"Comerciante":
 			box(i,22,18,7,7,Color("#9f7954"));box(i,23,18,5,2,Color("#d0aa6d"))
-		"Construtor","Artesão":
+		"Construtor","Artesão","Ferreiro":
 			box(i,15,17+shift,5,7-shift,Color("#d9b997"))
 			box(i,25,16+swing,2,10-swing,Color("#825c3d"));box(i,23,14+swing,7,3,STONE)
 	return i

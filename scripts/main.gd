@@ -1,5 +1,6 @@
 extends Control
-const SAVE_PATH:="user://genesis_world_v2.dat"
+const SAVE_PATH:="user://genesis_world_v3.dat"
+const LEGACY_SAVE_PATH:="user://genesis_world_v2.dat"
 const MONTH_DURATION:=2.2
 const R=preload("res://scripts/society_rules.gd")
 const DISPLAY_FONT=preload("res://assets/fonts/GenesisDisplay.ttf")
@@ -47,6 +48,21 @@ var popup:ConfirmationDialog
 var fields:Dictionary={}
 var pending:Dictionary={}
 var edit_mode:=false
+var profile_target:=0
+var intervention_button:Button
+var intervention_dialog:ConfirmationDialog
+var intervention_action:OptionButton
+var intervention_resource:OptionButton
+var intervention_amount:SpinBox
+var intervention_target:Label
+var intervention_resource_row:HBoxContainer
+var intervention_amount_row:HBoxContainer
+var intervention_hint:Label
+var intervention_id:=0
+var intervention_person:=0
+var intervention_city:=0
+var surrender_button:Button
+
 var selector_signature: int=0
 var citizen_signature:int=0
 var city_signature:int=0
@@ -324,12 +340,13 @@ func _build_ui()->void:
 	_button(header,"Salvar",func():status.text="Mundo salvo." if sim.save_to(SAVE_PATH)==OK else "Falha ao salvar.")
 	_button(header,"Carregar",func():
 		_set_running(false)
-		var err:=sim.load_from(SAVE_PATH)
+		var path:=SAVE_PATH if FileAccess.file_exists(SAVE_PATH) else LEGACY_SAVE_PATH
+		var err:=sim.load_from(path)
 		if err==OK:
 			selected=0;person_id=0;city_id=0;army_id=0;selector_signature=0;citizen_signature=0;city_signature=0;log_signature=0
-			map.selected=0;map.selected_person=0;map.routine_clock=18.0;map.reset_camera();selected_site=""
+			map.selected=0;map.selected_person=0;map.founding=false;map.granting=false;pending.clear();map.routine_clock=18.0;map.reset_camera();selected_site=""
 			if not sim.realms.is_empty():select_realm(sim.realms.keys()[0])
-		status.text="Mundo carregado." if err==OK else "Não há salvamento compatível. O arquivo antigo não é sobrescrito."
+		status.text=("Mundo antigo carregado. Salvar criará um arquivo separado." if path==LEGACY_SAVE_PATH else "Mundo carregado.") if err==OK else "Não há salvamento compatível. O arquivo antigo não é sobrescrito."
 	)
 	var main:=HBoxContainer.new();main.size_flags_vertical=Control.SIZE_EXPAND_FILL;main.add_theme_constant_override("separation",10);v.add_child(main)
 	var left:=VBoxContainer.new();left.size_flags_horizontal=Control.SIZE_EXPAND_FILL;left.size_flags_vertical=Control.SIZE_EXPAND_FILL;left.add_theme_constant_override("separation",7);main.add_child(left)
@@ -343,7 +360,7 @@ func _build_ui()->void:
 	map_toolbar=HBoxContainer.new();map_toolbar.add_theme_constant_override("separation",5);map_panel.add_child(map_toolbar)
 	_button(map_toolbar,"+ Fundar reino",func():open_form(false),true)
 	_button(map_toolbar,"Novo mundo",confirm_new_world)
-	cancel_button=_button(map_toolbar,"Cancelar",func():map.founding=false;pending.clear();status.text="Fundação cancelada.";refresh_pending=true)
+	cancel_button=_button(map_toolbar,"Cancelar",func():map.founding=false;map.granting=false;pending.clear();status.text="Intervenção cancelada.";refresh_pending=true)
 	cancel_button.hide()
 	_spacer(map_toolbar)
 	var layer:=_option(map_toolbar,["Política","Terreno","Religião","Ideologia","Estabilidade"])
@@ -400,6 +417,8 @@ func _build_ui()->void:
 	var names:=VBoxContainer.new();names.add_theme_constant_override("separation",2);names.size_flags_horizontal=Control.SIZE_EXPAND_FILL;identity.add_child(names)
 	identity_title=_label(names,"Selecione um reino",23);identity_title.add_theme_font_override("font",DISPLAY_FONT);identity_title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	identity_subtitle=_label(names,"",12,C_MUTED);identity_subtitle.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	intervention_button=_button(identity,"Intervir",open_intervention,true)
+	intervention_button.tooltip_text="Poderes do observador: doar recursos, adicionar habitantes, abençoar, nomear líderes, expandir fronteiras."
 	tabs=TabContainer.new();tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL;insp.add_child(tabs)
 	var kingdom:=_tab("Reino")
 	var numbers:=GridContainer.new();numbers.columns=2;numbers.add_theme_constant_override("h_separation",5);numbers.add_theme_constant_override("v_separation",5);kingdom.add_child(numbers)
@@ -447,12 +466,14 @@ func _build_ui()->void:
 	for action in ["Comércio","Aliança","Guerra","Trégua"]:
 		var btn:=_button(acts,action,func():diplomatic_action(action));btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		dip_buttons.append(btn)
-	diplomacy_info=_rich(diplomacy,120)
+	surrender_button=_button(diplomacy,"Capitular para o reino escolhido",confirm_surrender)
+	diplomacy_info=_rich(diplomacy,100)
 	var foot:=HBoxContainer.new();v.add_child(foot)
 	var dot:=ColorRect.new();dot.color=C_GREEN;dot.custom_minimum_size=Vector2(6,13);dot.size_flags_vertical=Control.SIZE_SHRINK_CENTER;foot.add_child(dot)
 	status=_label(foot,"",12,C_MUTED);status.size_flags_horizontal=Control.SIZE_EXPAND_FILL;status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	summary=_label(foot,"",12,C_MUTED)
 	_build_form()
+	_build_intervention()
 
 func _update_layer_description()->void:
 	if not is_instance_valid(layer_description):return
@@ -478,13 +499,13 @@ func _open_event(meta:Variant)->void:
 
 func _input(event:InputEvent)->void:
 	if not event is InputEventKey or not event.pressed or event.echo:return
-	if not is_instance_valid(map) or (is_instance_valid(popup) and popup.visible):return
+	if not is_instance_valid(map) or (is_instance_valid(popup) and popup.visible) or (is_instance_valid(intervention_dialog) and intervention_dialog.visible):return
 	var focused:=get_viewport().gui_get_focus_owner()
 	if focused is LineEdit or focused is TextEdit:return
 	if event.keycode==KEY_SPACE:
 		_set_running(not running);get_viewport().set_input_as_handled()
 	elif event.keycode==KEY_ESCAPE and map.founding:
-		map.founding=false;pending.clear();refresh_pending=true;status.text="Fundação cancelada.";get_viewport().set_input_as_handled()
+		map.founding=false;map.granting=false;pending.clear();refresh_pending=true;status.text="Intervenção cancelada.";get_viewport().set_input_as_handled()
 	elif event.keycode==KEY_ESCAPE and map_focus:
 		_toggle_map_focus();get_viewport().set_input_as_handled()
 	elif event.keycode==KEY_EQUAL or event.keycode==KEY_KP_ADD:
@@ -502,35 +523,55 @@ func _build_form()->void:
 	var grid:=GridContainer.new();grid.columns=2;grid.add_theme_constant_override("h_separation",12);grid.add_theme_constant_override("v_separation",10);form.add_child(grid)
 	_label(grid,"Nome",13,C_MUTED)
 	var name_input:=LineEdit.new();name_input.placeholder_text="Nome da civilização";name_input.max_length=40;name_input.size_flags_horizontal=Control.SIZE_EXPAND_FILL;grid.add_child(name_input);fields["name"]=name_input
-	for def in [["government","Forma de governo",WorldSim.REGIMES],["economy","Sistema econômico",WorldSim.ECONOMIES],["ideology","Ideologia política",WorldSim.IDEOLOGIES],["religion","Religião oficial",WorldSim.FAITHS],["religious_policy","Política de culto",R.RELIGIOUS_POLICIES],["stance","Orientação militar",WorldSim.STANCES]]:
+	for def in [["government","Forma de governo",WorldSim.REGIMES],["economy","Sistema econômico",WorldSim.ECONOMIES],["ideology","Ideologia política",WorldSim.IDEOLOGIES],["religion","Religião oficial",WorldSim.FAITHS],["religious_policy","Política de culto",R.RELIGIOUS_POLICIES],["stance","Orientação militar",WorldSim.STANCES],["recruitment","Recrutamento",R.RECRUITMENT]]:
 		_label(grid,def[1],13,C_MUTED);fields[def[0]]=_option(grid,def[2])
+	_label(grid,"Nome da fé personalizada",13,C_MUTED)
+	var custom_faith:=LineEdit.new();custom_faith.max_length=40;custom_faith.placeholder_text="Opcional";grid.add_child(custom_faith);fields.custom_faith=custom_faith
+	_label(grid,"Nome da ideologia personalizada",13,C_MUTED)
+	var custom_ideology:=LineEdit.new();custom_ideology.max_length=40;custom_ideology.placeholder_text="Opcional";grid.add_child(custom_ideology);fields.custom_ideology=custom_ideology
 	_label(grid,"População inicial",13,C_MUTED)
 	var pop:=SpinBox.new();pop.min_value=5;pop.max_value=WorldSim.MAX_FOUNDERS;pop.value=WorldSim.DEFAULT_FOUNDERS;pop.size_flags_horizontal=Control.SIZE_EXPAND_FILL;fields.population=pop;grid.add_child(pop)
+	fields.government.item_selected.connect(func(i):
+		if not edit_mode:fields.recruitment.select(1 if WorldSim.REGIMES[i] in ["Ditadura","Governo militar"] else 0))
 	popup.confirmed.connect(func():
 		var spec:Dictionary={"name":fields.name.text,"population":int(fields.population.value)}
-		for k in ["government","economy","ideology","religion","religious_policy","stance"]:
+		for k in ["government","economy","ideology","religion","religious_policy","stance","recruitment"]:
 			var o:OptionButton=fields[k];spec[k]=o.get_item_text(o.selected)
-		if edit_mode:sim.set_profile(selected,spec);status.text="Características alteradas; crenças individuais preservadas."
-		else:pending=spec;map.founding=true;status.text="Clique em planície ou floresta livre para fundar."
+		if spec.religion=="Personalizada" and not fields.custom_faith.text.strip_edges().is_empty():spec.religion=fields.custom_faith.text.strip_edges()
+		if spec.ideology=="Personalizada" and not fields.custom_ideology.text.strip_edges().is_empty():spec.ideology=fields.custom_ideology.text.strip_edges()
+		if edit_mode:sim.set_profile(profile_target,spec);selector_signature=0;status.text="Características alteradas; crenças individuais preservadas."
+		else:pending=spec;map.founding=true;map.granting=false;status.text="Clique em planície ou floresta livre para fundar."
 		refresh_pending=true
 	)
 func open_form(edit:bool)->void:
-	if edit and not sim.realms.has(selected):return
+	if edit and (not sim.realms.has(selected) or (sim.controlled_id!=0 and sim.controlled_id!=selected)):return
+	_set_running(false)
+	profile_target=selected
 	edit_mode=edit;popup.title="Editar características" if edit else "Fundar civilização"
-	fields.name.editable=not edit;fields.population.editable=not edit
+	fields.name.editable=true;fields.population.editable=not edit
+	fields.custom_faith.clear();fields.custom_ideology.clear()
 	fields.name.text="" if not edit else sim.realms[selected].name
 	fields.population.max_value=maxi(WorldSim.MAX_FOUNDERS,sim.realms[selected].population) if edit else WorldSim.MAX_FOUNDERS
 	fields.population.value=WorldSim.DEFAULT_FOUNDERS if not edit else sim.realms[selected].population
-	for key in ["government","economy","ideology","religion","religious_policy","stance"]:
+	for key in ["government","economy","ideology","religion","religious_policy","stance","recruitment"]:
 		var opt:OptionButton=fields[key];opt.select(0)
 		if edit:
 			for i in range(opt.item_count):
 				if opt.get_item_text(i)==sim.realms[selected][key]:opt.select(i)
+			if key=="religion" and sim.realms[selected].religion not in WorldSim.FAITHS:
+				opt.select(WorldSim.FAITHS.find("Personalizada"));fields.custom_faith.text=sim.realms[selected].religion
+			if key=="ideology" and sim.realms[selected].ideology not in WorldSim.IDEOLOGIES:
+				opt.select(WorldSim.IDEOLOGIES.find("Personalizada"));fields.custom_ideology.text=sim.realms[selected].ideology
 	popup.popup_centered()
 func found(p:Vector2i)->void:
+	if map.granting:
+		if sim.valid(p) and sim.grant_land(int(pending.get("land_realm",0)),sim.index(p)):
+			status.text="Terra incorporada; clique em outra região livre da fronteira ou Cancele."
+		else:status.text="Selecione terra habitável livre adjacente ao reino."
+		return
 	var id:=sim.create_realm(p,pending)
 	if id==0:status.text="Escolha terra habitável livre (limite de população: 1200).";return
-	map.founding=false;pending.clear();select_realm(id);map.zoom=8.0;map.center_at(sim.realms[id].capital);status.text="Civilização fundada; observe as primeiras famílias e lavouras."
+	map.founding=false;map.granting=false;pending.clear();select_realm(id);map.zoom=8.0;map.center_at(sim.realms[id].capital);status.text="Civilização fundada; observe as primeiras famílias e lavouras."
 func select_realm(id:int)->void:
 	if not sim.realms.has(id):return
 	if selected!=id:
@@ -570,16 +611,31 @@ func select_army(aid:int)->void:
 	if not sim.armies.has(aid):return
 	select_realm(sim.armies[aid].realm);army_id=aid;tabs.current_tab=4;refresh_pending=true
 func toggle_mode()->void:
+	if map.founding:map.founding=false;map.granting=false;pending.clear()
 	if sim.controlled_id!=0:sim.controlled_id=0;status.text="Modo observador: o reino voltou ao governo autônomo."
 	elif sim.realms.has(selected):sim.controlled_id=selected;status.text="Assumiu o governo de "+sim.realms[selected].name
 	refresh_pending=true
 func confirm_new_world()->void:
-	var d:=ConfirmationDialog.new();d.title="Novo mundo?";d.dialog_text="Substitui o mundo atual. Salve antes se quiser preservá-lo.";add_child(d)
-	d.confirmed.connect(func():
-		_set_running(false);selected=0;person_id=0;city_id=0;army_id=0;map.selected=0;map.selected_person=0;map.founding=false;pending.clear();map.reset_camera()
-		selector_signature=0;citizen_signature=0;city_signature=0;log_signature=0
-		sim.generate(randi_range(1,9999999));status.text="Mundo vazio: funde suas civilizações.";d.queue_free())
+	_set_running(false)
+	var d:=ConfirmationDialog.new();d.title="Novo mundo";d.min_size=Vector2i(490,170)
+	d.ok_button_text="Criar mundo";d.cancel_button_text="Cancelar";add_child(d)
+	var box:=VBoxContainer.new();box.add_theme_constant_override("separation",8);d.add_child(box)
+	var description:=_label(box,"Escolha o cenário. O mundo atual será substituído; salve antes se quiser preservá-lo.",13,C_MUTED)
+	description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;description.custom_minimum_size.x=420
+	var scenario:=_option(box,["Mundo vazio","Quatro reinos de demonstração","Cinco reinos em disputa"])
+	scenario.select(2)
+	d.confirmed.connect(func():start_world(scenario.selected);d.queue_free())
 	d.canceled.connect(d.queue_free);d.popup_centered()
+
+func start_world(scenario:int)->void:
+	_set_running(false);selected=0;person_id=0;city_id=0;army_id=0;map.selected=0;map.selected_person=0;map.founding=false;map.granting=false;pending.clear();selected_site="";map.reset_camera()
+	selector_signature=0;citizen_signature=0;city_signature=0;log_signature=0
+	sim.generate(randi_range(1,9999999) if scenario==0 else 42)
+	if scenario==1:sim.demo()
+	elif scenario==2:sim.conflict_scenario()
+	if not sim.realms.is_empty():select_realm(sim.realms.keys()[0])
+	status.text="Mundo vazio: funde suas civilizações." if scenario==0 else "Cenário pronto: rode o tempo ou assuma um dos governos."
+	refresh_pending=true
 func confirm_revolt()->void:
 	if not sim.realms.has(selected):return
 	var id:=selected
@@ -608,7 +664,9 @@ func _select_id(o:OptionButton,id:int)->void:
 		if o.get_item_id(i)==id:o.select(i);return
 
 func refresh_selectors()->void:
-	var signature:int=hash([selected,sim.realms.keys()])
+	var names:Array=[]
+	for r in sim.realms.values():names.append(r.name)
+	var signature:int=hash([selected,sim.realms.keys(),names])
 	if selector_signature!=signature:
 		selector_signature=signature
 		var existing_target:=target_select.get_item_id(target_select.selected) if target_select.selected>=0 else 0
@@ -663,7 +721,7 @@ func refresh()->void:
 	mode_label.text="OBSERVADOR" if not sim.realms.has(sim.controlled_id) else "GOVERNO"
 	mode_label.tooltip_text="Modo observador" if not sim.realms.has(sim.controlled_id) else "Governa "+str(sim.realms[sim.controlled_id].name)
 	mode_label.add_theme_color_override("font_color",C_GREEN if sim.controlled_id==0 else C_GOLD)
-	summary.text="v0.4.1  •  Espaço: pausar  •  Shift+clique: instalação"
+	summary.text="v0.5  •  Espaço: pausar  •  Shift+clique: instalação"
 	cancel_button.visible=map.founding
 	refresh_selectors()
 	var has:=sim.realms.has(selected)
@@ -689,7 +747,11 @@ func refresh()->void:
 		stability_bar.value=0;legitimacy_bar.value=0
 		stability_label.text="—";legitimacy_label.text="—"
 	mode.disabled=not has and sim.controlled_id==0;mode.text="Voltar a observar" if sim.controlled_id!=0 else "Assumir governo"
-	edit_profile.disabled=not has
+	edit_profile.disabled=not has or (sim.controlled_id!=0 and not governance)
+	intervention_button.disabled=not has or sim.controlled_id!=0
+	var target_id:int=target_select.get_item_id(target_select.selected) if target_select.selected>=0 else 0
+	surrender_button.disabled=not has or not sim.realms.has(target_id) or target_id==selected or (sim.controlled_id!=0 and not governance)
+	if not surrender_button.disabled:surrender_button.disabled=sim.relation(selected,target_id).status!="Guerra"
 	if has and not governance:
 		priority.select(maxi(0,R.BUDGETS.find(sim.realms[selected].policy)))
 		tax.value=sim.realms[selected].tax*100
@@ -711,10 +773,10 @@ func refresh()->void:
 		for e in sim.chronicle:
 			if lines.size()>=65:break
 			if event_filter.selected==1 and selected not in e.affected:continue
-			if event_filter.selected==2 and e.category not in ["Guerra","Guerra civil","Batalha","Anexação","Conquista","Revolução","Paz","Eleição","Sucessão","Diplomacia","Reforma","Exército"]:continue
-			if event_filter.selected==3 and e.category not in ["Família","Pessoa","Construção","Colonização","Fundação"]:continue
+			if event_filter.selected==2 and e.category not in ["Guerra","Guerra civil","Batalha","Anexação","Conquista","Revolução","Paz","Eleição","Sucessão","Diplomacia","Reforma","Exército","Golpe","Mandato","Rendição","Cerco"]:continue
+			if event_filter.selected==3 and e.category not in ["Família","Pessoa","Construção","Colonização","Fundação","Intervenção"]:continue
 			var category_color:="#a6c9b1"
-			if e.category in ["Guerra","Guerra civil","Batalha","Anexação","Conquista","Revolução"]:category_color="#e6a58c"
+			if e.category in ["Guerra","Guerra civil","Batalha","Anexação","Conquista","Revolução","Golpe","Cerco","Rendição"]:category_color="#e6a58c"
 			elif e.category in ["Comércio","Diplomacia","Paz"]:category_color="#b4d8d9"
 			elif e.category in ["Construção","Colonização","Fundação"]:category_color="#dfc28a"
 			var key:=str(lines.size())
@@ -727,7 +789,7 @@ func _refresh_portraits()->void:
 	if sim.people.has(person_id):
 		var p:Dictionary=sim.people[person_id]
 		var col:=Color(sim.realms[p.realm].color) if sim.realms.has(p.realm) else Color("#938b79")
-		person_portrait.texture=map._sprite("pessoa",col,p.job,0,person_id%4,p.age<15*12)
+		person_portrait.texture=map._sprite("pessoa",col,p.job,0,person_id%4,p.age<15*12,p.gear if p.army>0 else {})
 		person_heading.text=p.name;person_heading.tooltip_text=p.name
 		person_subheading.text="%d anos  •  %s  •  %s"%[int(p.age/12.0),p.job,"Vivo" if p.alive else "Falecido"]
 		person_mood_bar.value=p.mood;person_loyalty_bar.value=p.loyalty
@@ -760,7 +822,19 @@ func _refresh_routine_label()->void:
 
 func realm_text(r:Dictionary)->String:
 	var trend_color:="#9bcaa5" if r.last_food>=0 else "#e6a58c"
-	return "[color=#dfc28a][b]GOVERNO E INSTITUIÇÕES[/b][/color]\nLíder: [b]%s[/b]\n%s  •  %s\nReligião: %s\n%s\nPrioridade atual: [b]%s[/b]\n\n[color=#dfc28a][b]RECURSOS E INFRAESTRUTURA[/b][/color]\nCidades %d  ·  Moradias %d\nMadeira %.0f  ·  Pedra %.0f  ·  Ferramentas %.0f\nAlimentos [color=%s]%+.1f/mês[/color]  ·  Tributo %.0f%%\n\n[color=#dfc28a][b]O QUE ESTÁ ACONTECENDO?[/b][/color]\n%s"%[label_person(r.leader),safe(r.economy),safe(r.stance),safe(r.religion),safe(r.religious_policy),safe(r.policy),r.cities.size(),r.houses,r.wood,r.stone,r.tools,trend_color,r.last_food,r.tax*100,safe(r.last_reason)]
+	var soldiers:=0
+	for a in sim.armies.values():
+		if a.realm==r.id:soldiers+=a.soldiers.size()
+	var arms:=0
+	for item in sim.MIL.ITEMS:arms+=int(r.arsenal[item])
+	var out:="[color=#dfc28a][b]GOVERNO[/b][/color]\nLíder: [b]%s[/b] · %s\n%s · %s\nReligião: %s (%s)\nPrioridade: [b]%s[/b]\nApoio popular %.0f/100 · %d militares mobilizados\n"%[label_person(r.leader),safe(r.government),safe(r.economy),safe(r.stance),safe(r.religion),safe(r.religious_policy),safe(r.policy),r.support,soldiers]
+	if r.government in ["Democracia","República"]:out+="Próxima eleição: "+sim.date_label(r.last_election+48)+"\n"
+	out+="\n[color=#dfc28a][b]O QUE ESTÁ ACONTECENDO?[/b][/color]\n"+safe(r.last_reason)+"\n"
+	out+="\n[color=#dfc28a][b]RECURSOS E ECONOMIA[/b][/color]\nCidades %d · Moradias %d\nMadeira %.0f · Pedra %.0f · Ferro %.0f\nFerramentas %.0f · Tributo %.0f%%\nSaldo de alimentos [color=%s]%+.1f/mês[/color]\nComércio interno %.1f · Exportações %.1f\nRiqueza média %.1f · Diferença rico/pobre %.1f\n"%[r.cities.size(),r.houses,r.wood,r.stone,r.iron,r.tools,r.tax*100,trend_color,r.last_food,r.domestic_trade,r.trade_income,r.avg_wealth,r.wealth_gap]
+	out+="\n[color=#dfc28a][b]ARSENAL E RECRUTAMENTO[/b][/color]\n%s · %d equipamentos em reserva\n"%[safe(r.recruitment),arms]
+	var stocks:PackedStringArray=[]
+	for item in sim.MIL.ITEMS:stocks.append(item+" "+str(r.arsenal[item]))
+	return out+" · ".join(stocks)
 func person_text(pid:int)->String:
 	if not sim.people.has(pid):return "Escolha uma pessoa da lista ou clique em um personagem ao aproximar o mapa."
 	var p:Dictionary=sim.people[pid]
@@ -772,7 +846,9 @@ func person_text(pid:int)->String:
 	for cid in p.children:children.append(label_person(cid))
 	var hist:PackedStringArray=[]
 	for h in p.history:hist.append(safe(h))
-	return "[color=#dfc28a][b]IDENTIDADE[/b][/color]\n[b]Traços:[/b] %s\n[b]Clã:[/b] %s  ·  Prestígio %.1f\n[b]Religião:[/b] %s (devoção %.0f)\n[b]Ideologia:[/b] %s\n[b]Atividade:[/b] %s\n\nSaúde %.0f · Descanso %.0f\nFome %.0f · Satisfação %.0f\nLealdade %.0f · Riqueza %.1f\nHabilidade %.2f\n\n[color=#dfc28a][b]Família[/b][/color]\nCônjuge: %s\nPais: %s, %s\nFilhos: %s\n\n[color=#dfc28a][b]Relações[/b][/color]\n%s\n\n[color=#dfc28a][b]Memórias[/b][/color]\n%s"%[", ".join(p.traits),safe(sim.clans[p.clan].name),sim.clans[p.clan].prestige,safe(p.faith),p.devotion,safe(p.ideology),safe(p.activity),p.health,p.rest,p.hunger,p.mood,p.loyalty,p.wealth,p.skill,label_person(p.spouse),label_person(p.parents[0]),label_person(p.parents[1]),", ".join(children) if not children.is_empty() else "—","\n".join(friends) if not friends.is_empty() else "Ainda sem vínculos fortes.","\n".join(hist)]
+	var military:=""
+	if p.army>0:military="\n[b]Campanha:[/b] %s · %s · treinamento %.0f/100\n"%[sim.MIL.role(p),safe(p.gear.weapon),p.training]
+	return military+"[color=#dfc28a][b]IDENTIDADE[/b][/color]\n[b]Traços:[/b] %s\n[b]Clã:[/b] %s  ·  Prestígio %.1f\n[b]Religião:[/b] %s (devoção %.0f)\n[b]Ideologia:[/b] %s\n[b]Atividade:[/b] %s\n\nSaúde %.0f · Descanso %.0f\nFome %.0f · Satisfação %.0f\nLealdade %.0f · Riqueza %.1f\nHabilidade %.2f\n\n[color=#dfc28a][b]Família[/b][/color]\nCônjuge: %s\nPais: %s, %s\nFilhos: %s\n\n[color=#dfc28a][b]Relações[/b][/color]\n%s\n\n[color=#dfc28a][b]Memórias[/b][/color]\n%s"%[", ".join(p.traits),safe(sim.clans[p.clan].name),sim.clans[p.clan].prestige,safe(p.faith),p.devotion,safe(p.ideology),safe(p.activity),p.health,p.rest,p.hunger,p.mood,p.loyalty,p.wealth,p.skill,label_person(p.spouse),label_person(p.parents[0]),label_person(p.parents[1]),", ".join(children) if not children.is_empty() else "—","\n".join(friends) if not friends.is_empty() else "Ainda sem vínculos fortes.","\n".join(hist)]
 func city_text(cid:int)->String:
 	if not sim.cities.has(cid):return "Escolha um assentamento."
 	var c:Dictionary=sim.cities[cid]
@@ -822,16 +898,103 @@ func society_text(id:int)->String:
 	var cs:PackedStringArray=[]
 	for c in clan_counts:cs.append("%s — %d membros, prestígio %.1f"%[safe(sim.clans[c].name),clan_counts[c],sim.clans[c].prestige])
 	var pol:Dictionary=R.political_model(r);var eco:Dictionary=R.economy_model(r.economy)
-	return "[color=#dfc28a][b]Grupos políticos[/b][/color]\n"+"\n\n".join(f)+"\n\n[color=#dfc28a][b]Crenças individuais[/b][/color]\n"+"\n".join(faith)+"\n\n[color=#dfc28a][b]Profissões[/b][/color]\n"+"\n".join(jobs)+"\n\n[color=#dfc28a][b]Clãs[/b][/color]\n"+"\n".join(cs)+"\n\n[color=#dfc28a][b]Regras institucionais[/b][/color]\nCentralização %.0f%% · direitos %.0f%%\nCapital privado %.0f%% · redistribuição %.0f%%\nMobilização potencial %.0f%%"%[pol.centralization*100,pol.rights*100,eco.private*100,eco.redistribution*100,pol.military*100]
+	var history:PackedStringArray=[]
+	for h in r.leader_history.slice(0,6):history.append(sim.date_label(h.month)+" · "+label_person(h.person)+" — "+safe(h.reason))
+	var election_text:=""
+	if r.government in ["Democracia","República"]:
+		election_text="Próxima eleição: "+sim.date_label(r.last_election+48)
+		if not r.election.is_empty():
+			election_text+="\nÚltima eleição: %s · %d eleitores\n"%[sim.date_label(r.election.month),r.election.voters]
+			for candidate in r.election.candidates:
+				election_text+="%s — %d votos (%s)\n"%[label_person(candidate.person),candidate.votes,safe(candidate.ideology)]
+	var unrest:=0.0
+	for cid in r.cities:unrest=maxf(unrest,sim.cities[cid].unrest)
+	return "[color=#dfc28a][b]POLÍTICA INTERNA[/b][/color]\nApoio %.0f/100 · Tensão regional %.0f/100\n"%[r.support,unrest]+election_text+"\n"+"\n".join(history)+"\n\n[color=#dfc28a][b]Grupos políticos[/b][/color]\n"+"\n\n".join(f)+"\n\n[color=#dfc28a][b]Crenças individuais[/b][/color]\n"+"\n".join(faith)+"\n\n[color=#dfc28a][b]Profissões[/b][/color]\n"+"\n".join(jobs)+"\n\n[color=#dfc28a][b]Clãs[/b][/color]\n"+"\n".join(cs)+"\n\n[color=#dfc28a][b]Regras institucionais[/b][/color]\nCentralização %.0f%% · direitos %.0f%%\nCapital privado %.0f%% · redistribuição %.0f%%\nMobilização potencial %.0f%%"%[pol.centralization*100,pol.rights*100,eco.private*100,eco.redistribution*100,pol.military*100]
 func diplomacy_text(id:int)->String:
 	if not sim.realms.has(id):return "Selecione um reino."
 	var lines:PackedStringArray=[]
 	for other in sim.realms:
 		if other==id:continue
 		var rel:Dictionary=sim.relation(id,other)
-		lines.append("[b]%s[/b] · %s\nOpinião %+.0f · %s\n%s\n%s"%[safe(sim.realms[other].name),safe(rel.status),rel.opinion,sim.date_label(rel.since),safe(rel.reason),"Fronteira comum" if not sim.border(id,other).is_empty() else "Sem fronteira comum"])
+		var detail:=""
+		if rel.status=="Guerra":detail="\nBatalhas %d · baixas %d / %d"%[rel.battles,int(rel.war_losses.get(id,0)),int(rel.war_losses.get(other,0))]
+		elif not str(rel.get("trade_detail","")).is_empty() and rel.status in ["Comércio","Aliança"]:detail="\n"+safe(rel.trade_detail)
+		lines.append("[b]%s[/b] · %s\nOpinião %+.0f · %s\n%s\n%s%s"%[safe(sim.realms[other].name),safe(rel.status),rel.opinion,sim.date_label(rel.since),safe(rel.reason),"Fronteira comum" if not sim.border(id,other).is_empty() else "Sem fronteira comum",detail])
 	var armies_text:PackedStringArray=[]
 	for aid in sim.armies:
 		var a:Dictionary=sim.armies[aid]
-		if a.realm==id or aid==army_id:armies_text.append("[b]Exército %d[/b] · %d soldados\nMoral %.0f · vitórias %d\nAlvo: %s"%[aid,a.soldiers.size(),a.morale,a.wins,safe(sim.realms[a.enemy].name) if sim.realms.has(a.enemy) else "—"])
+		if a.realm==id or aid==army_id:
+			var roles:Dictionary=sim.MIL.roster(sim,a)
+			var roster:PackedStringArray=[]
+			var training:=0.0
+			for kind in roles:roster.append("%s: %d"%[kind,roles[kind]])
+			for pid in a.soldiers:training+=sim.people[pid].training
+			armies_text.append("[b]Exército %d[/b] · %d soldados\nForça %.1f · Moral %.0f · Treino %.0f\n%s\nVitórias %d · Alvo: %s"%[aid,a.soldiers.size(),sim.army_strength(aid),a.morale,training/maxf(1,a.soldiers.size())," · ".join(roster),a.wins,safe(sim.realms[a.enemy].name) if sim.realms.has(a.enemy) else "—"])
 	return "[color=#dfc28a][b]Relações internacionais[/b][/color]\n"+"\n\n".join(lines)+"\n\n[color=#dfc28a][b]Forças mobilizadas[/b][/color]\n"+("\n\n".join(armies_text) if not armies_text.is_empty() else "Nenhuma força em campanha.")
+
+func _build_intervention()->void:
+	intervention_dialog=ConfirmationDialog.new()
+	intervention_dialog.title="Intervenção do observador";intervention_dialog.min_size=Vector2i(438,260)
+	intervention_dialog.ok_button_text="Executar";intervention_dialog.cancel_button_text="Cancelar"
+	add_child(intervention_dialog)
+	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",10);intervention_dialog.add_child(v)
+	intervention_target=_label(v,"",16,C_GOLD)
+	intervention_action=_option(v,["Doar recursos","Adicionar habitantes","Abençoar habitante","Nomear governante","Expandir fronteira"])
+	intervention_resource_row=HBoxContainer.new();v.add_child(intervention_resource_row);_label(intervention_resource_row,"Recurso",13,C_MUTED)
+	var values:Array=[]
+	for key in sim.RESOURCES:values.append(sim.RESOURCE_NAMES[key])
+	intervention_resource=_option(intervention_resource_row,values)
+	intervention_amount_row=HBoxContainer.new();v.add_child(intervention_amount_row);_label(intervention_amount_row,"Quantidade",13,C_MUTED)
+	intervention_amount=SpinBox.new();intervention_amount.min_value=1;intervention_amount.max_value=1000;intervention_amount.value=25;intervention_amount.size_flags_horizontal=Control.SIZE_EXPAND_FILL;intervention_amount_row.add_child(intervention_amount)
+	intervention_hint=_label(v,"",13,C_MUTED);intervention_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;intervention_hint.custom_minimum_size.x=380
+	intervention_action.item_selected.connect(func(_i):refresh_intervention())
+	intervention_dialog.confirmed.connect(apply_intervention)
+
+func open_intervention()->void:
+	if sim.controlled_id!=0 or not sim.realms.has(selected):return
+	_set_running(false)
+	intervention_id=selected;intervention_person=person_id;intervention_city=city_id
+	intervention_target.text=sim.realms[selected].name
+	intervention_action.select(0)
+	refresh_intervention()
+	intervention_dialog.popup_centered()
+
+func refresh_intervention()->void:
+	var i:int=intervention_action.selected
+	intervention_amount_row.visible=i in [0,1];intervention_resource_row.visible=i==0
+	intervention_amount.max_value=80 if i==1 else 1000
+	intervention_amount.value=5 if i==1 else 25
+	var message:=""
+	match i:
+		0:message="Acrescente um recurso às reservas do reino."
+		1:message="Enviará novos adultos para a cidade escolhida. Mantém os limites populacionais."
+		2:message="Alvo: "+label_person(intervention_person)+". Restaura saúde, elimina fome e melhora satisfação."
+		3:message="Alvo: "+label_person(intervention_person)+". O habitante precisa ser adulto e pertencer ao reino."
+		4:message="Após confirmar, clique em regiões livres adjacentes à fronteira; Cancelar encerra."
+	intervention_hint.text=message
+
+func apply_intervention()->void:
+	if sim.controlled_id!=0 or not sim.realms.has(intervention_id):return
+	var ok:=false
+	match intervention_action.selected:
+		0:ok=sim.grant_resources(intervention_id,sim.RESOURCES[intervention_resource.selected],int(intervention_amount.value))
+		1:ok=sim.add_colonists(intervention_id,int(intervention_amount.value),intervention_city)>0
+		2:ok=sim.people.has(intervention_person) and sim.people[intervention_person].realm==intervention_id and sim.bless_person(intervention_person)
+		3:ok=sim.appoint_leader(intervention_id,intervention_person)
+		4:
+			selected=intervention_id;map.selected=selected
+			pending={"land_realm":intervention_id};map.founding=true;map.granting=true;ok=true
+			status.text="Clique em terra livre adjacente para expandir. Cancelar encerra."
+			refresh_pending=true;return
+	status.text="Intervenção registrada na crônica." if ok else "Não foi possível aplicar: confira o alvo ou os limites populacionais."
+	refresh_pending=true
+
+func confirm_surrender()->void:
+	if not sim.realms.has(selected) or target_select.selected<0:return
+	var a:=selected;var b:=target_select.get_item_id(target_select.selected)
+	if not sim.realms.has(b) or sim.relation(a,b).status!="Guerra":return
+	if sim.controlled_id!=0 and sim.controlled_id!=a:return
+	_set_running(false)
+	var d:=ConfirmationDialog.new();d.title="Capitulação";d.dialog_text=sim.realms[a].name+" deixará de ser independente e será incorporado a "+sim.realms[b].name+". Os habitantes serão preservados."
+	add_child(d);d.confirmed.connect(func():status.text="Capitulação registrada." if sim.surrender(a,b,"Decisão do jogador.") else "A guerra já terminou.";d.queue_free())
+	d.canceled.connect(d.queue_free);d.popup_centered()

@@ -15,6 +15,7 @@ var sim:WorldSim
 var selected:=0
 var selected_person:=0
 var founding:=false
+var granting:=false
 var zoom:=1.0
 var offset:=Vector2.ZERO
 var dragging:=false
@@ -113,11 +114,11 @@ func _terrain_texture()->void:
 	tex_signature=sig
 	map_tex=ImageTexture.create_from_image(ART.terrain_image(sim.terrain,WorldSim.WIDTH,WorldSim.HEIGHT,sim.seed_value))
 
-func _sprite(kind:String,col:Color,job:String="",step:int=0,skin:int=0,child:bool=false)->ImageTexture:
+func _sprite(kind:String,col:Color,job:String="",step:int=0,skin:int=0,child:bool=false,gear:Dictionary={})->ImageTexture:
 	var season:=_season() if kind=="Campos" else 1
-	var key:="%s:%s:%s:%d:%d:%s:%d"%[kind,col.to_html(),job,step,skin,child,season]
+	var key:="%s:%s:%s:%d:%d:%s:%d:%s:%s:%s"%[kind,col.to_html(),job,step,skin,child,season,gear.get("weapon",""),gear.get("shield",false),gear.get("armor",false)]
 	if not sprites.has(key):
-		var img:Image=ART.person(col,job,step,skin,child) if kind=="pessoa" else ART.building(kind,col,season)
+		var img:Image=ART.person(col,job,step,skin,child,gear) if kind=="pessoa" else ART.building(kind,col,season)
 		sprites[key]=ImageTexture.create_from_image(img)
 	return sprites[key]
 
@@ -131,9 +132,11 @@ func _map_color(id:int)->Color:
 	match layer:
 		"Religião":
 			var ix:=WorldSim.FAITHS.find(r.religion)
+			if ix<0:ix=absi(hash(r.religion))%WorldSim.COLORS.size()
 			return Color(WorldSim.COLORS[(ix+2)%WorldSim.COLORS.size()])
 		"Ideologia":
 			var ix:=WorldSim.IDEOLOGIES.find(r.ideology)
+			if ix<0:ix=absi(hash(r.ideology))%WorldSim.COLORS.size()
 			return Color(WorldSim.COLORS[(ix+4)%WorldSim.COLORS.size()])
 		"Estabilidade":return Color("#d86558").lerp(Color("#a5d889"),float(r.stability)/100.0)
 		_:return Color(r.color)
@@ -386,6 +389,26 @@ func _draw_armies(o:Vector2,s:float)->void:
 		if not _visible(at):continue
 		var c:=Color(sim.realms[a.realm].color)
 		var radius:=clampf(s*.43,8,19)
+		if s>=28 and not a.soldiers.is_empty():
+			var target:=o+(Vector2(sim.pos(a.target))+Vector2(.5,.5))*s
+			if _visible(target,s) and at.distance_to(target)>s*.5:
+				draw_dashed_line(at,target,Color(c,.65),maxf(1.0,s*.022),6.0)
+			var unit:=clampf(s*.24,14,31)
+			var shown:=mini(9,a.soldiers.size())
+			for n in range(shown):
+				var p:Dictionary=sim.people[a.soldiers[n]]
+				var pt:=at+Vector2((n%3-1)*unit*.80,(int(n/3.0)-1)*unit*.63)
+				var step:=1+int(routine_clock*3+n)%2 if animating else 0
+				var key:="mil:%s:%s:%s:%d:%d"%[c.to_html(),p.gear.weapon,str([p.gear.shield,p.gear.armor]),step,p.id%4]
+				if not sprites.has(key):sprites[key]=ImageTexture.create_from_image(ART.person(c,"Soldado",step,p.id%4,false,p.gear))
+				draw_texture_rect(sprites[key],Rect2(pt-Vector2.ONE*unit*.5,Vector2.ONE*unit),false)
+			var caption:="⚑ "+str(a.soldiers.size())
+			var width:=font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
+			var plaque:=Rect2(at+Vector2(-width*.5-5,unit*1.0),Vector2(width+10,18))
+			draw_rect(plaque,Color("#172825e8"));draw_rect(plaque,c,false,1)
+			draw_string(font,plaque.position+Vector2(5,13),caption,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color.WHITE)
+			hit_armies[aid]=at
+			continue
 		var r:=Rect2(at-Vector2(radius,radius),Vector2.ONE*radius*2)
 		draw_rect(r.grow(2),Color("#192826"))
 		draw_rect(r,c.darkened(.58))
@@ -429,12 +452,12 @@ func _draw_hover(o:Vector2,s:float)->void:
 	var i:=sim.index(hover_tile)
 	var p:=o+Vector2(hover_tile)*s
 	var color:=Color("#e8e3bf")
-	if founding:color=Color("#b8e0a2") if sim.habitable(i) and sim.owners[i]==0 else Color("#e48f7c")
+	if founding:color=Color("#b8e0a2") if (i in sim.free_frontier(selected) if granting else sim.habitable(i) and sim.owners[i]==0) else Color("#e48f7c")
 	draw_rect(Rect2(p,Vector2.ONE*s),Color(color,.20))
 	draw_rect(Rect2(p,Vector2.ONE*s),color,false,1.6)
 
 func _draw_hud(s:float)->void:
-	var tag:="MODO FUNDAÇÃO" if founding else layer.to_upper()
+	var tag:="EXPANDIR FRONTEIRA" if granting else "MODO FUNDAÇÃO" if founding else layer.to_upper()
 	var txt:="%s   ·   %.0f%%"%[tag,zoom*100]
 	if show_people and s<13:txt+="   ·   Aproxime para ver moradores"
 	elif show_people and omitted_civilians>0:txt+="   ·   %d visíveis, %d ocultos por lotação"%[visible_civilians,omitted_civilians]
@@ -494,7 +517,7 @@ func _hover(at:Vector2)->void:
 			var site:Dictionary=plan.sites[key]
 			extra+="  •  "+("Lavoura" if site.kind=="Campos" else str(site.kind))
 			break
-	if founding:extra+="  •  Clique para fundar"
+	if founding:extra+="  •  Clique em terra fronteiriça" if granting else "  •  Clique para fundar"
 	hover_changed.emit("%s  •  %s  •  %d, %d%s"%[name,terrain_name,p.x,p.y,extra])
 	queue_redraw()
 

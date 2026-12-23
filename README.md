@@ -1,6 +1,28 @@
-# Genesis — Mundos e Civilizações · v0.4.1
+# Genesis — Mundos e Civilizações · v0.5
 
 Sandbox original de história emergente para um jogador. Observe um mundo autônomo, crie civilizações ou assuma o governo temporariamente. A prioridade é a profundidade da simulação e a compreensão das consequências, com gráficos 2D simples e originais.
+
+## v0.5 — Civilizações em conflito
+
+A atualização aprofunda as decisões dos reinos sem exigir que o jogador controle cada pessoa. Sistemas de governo, crenças, economia, sociedade e exército participam do mesmo ciclo mensal.
+
+- **Instituições políticas:** democracias e repúblicas elegem líderes a cada quatro anos, com até três candidatos reais e votos dos habitantes adultos; afinidade ideológica, relações e avaliação do governo influenciam o resultado. Na monarquia, descendentes adultos têm preferência na sucessão; a teocracia procura um membro do clero. Militares insatisfeitos podem iniciar golpes de Estado. Reformas, divisões e revoluções alteram a política e podem criar novos reinos.
+- **Economia:** capitalismo, comunismo, economia mista, feudalismo e cooperativa têm parâmetros distintos de produção, mercado, rendimentos e redistribuição. As riquezas individuais e a desigualdade aparecem na inspeção. O comércio internacional transfere excedentes e moedas entre os tesouros.
+- **Arsenal e profissão:** ferro extraído das minas; ferreiros e ferrarias consomem recursos para produzir espadas, lanças, machados, arcos, bestas, escudos e armaduras. Equipamentos são retirados do estoque ao mobilizar um soldado e recuperados na desmobilização. A ficha informa equipamento, treinamento e função militar.
+- **Guerra:** recrutamento voluntário ou obrigatório; cidadãos reais integram exércitos com diferentes equipamentos, treinamento, saúde e moral. Marcha por terra, fornecimento de suprimentos, muralhas e cercos tornam a conquista gradual. Tropas aparecem em formações no zoom próximo, com a quantidade real indicada; a diplomacia mostra perdas, forças, paz, trégua e rendição.
+- **Intervenções:** como observador, use **Intervir** no painel Reino para adicionar recursos ou colonos, abençoar um cidadão, nomear um líder ou escolher terra livre adjacente. Edite nomes, governo, economia, ideologia, religião e política de recrutamento; crenças pessoais não são sobrescritas automaticamente. Também é possível provocar uma guerra ou revolta e assumir ou devolver o controle do reino.
+- **Cenário jogável:** em **Novo mundo → Cinco reinos em disputa**, Valória, Irídia, Auren, Montara e Eldória iniciam com instituições diferentes e 94 pessoas no total. A configuração foi projetada para gerar interações sem determinar resultados; você pode intervir quando quiser. O mundo vazio continua disponível.
+- **Leitura da simulação:** os painéis Reino, Sociedade, Pessoas, Cidades e Diplomacia mostram os dados novos; a Crônica registra causas e consequências de eleições, sucessões, comércio, reformas, revoluções, arsenais, confrontos e conquistas.
+
+### Experimente esta partida
+
+1. Abra **Novo mundo → Cinco reinos em disputa**.
+2. Observe no modo Observador, velocidade 4× ou avance meses manualmente.
+3. Escolha um reino e abra Sociedade para conhecer as facções e o próximo pleito. Em Diplomacia veja as relações, a guerra e o exército.
+4. Assuma um reino militarista e escolha Domínio territorial ou Defesa. Experimente mudar essa prioridade se os alimentos ou a estabilidade ficarem baixos.
+5. Volte a Observador e deixe a simulação seguir autonomamente. Use a Crônica para investigar o motivo dos acontecimentos.
+
+**Salvamentos:** a v0.5 escreve em `genesis_world_v3.dat`. Quando não existe um save v3, o botão Carregar procura o save v2 (v0.2–v0.4.1), migra os campos novos e mantém o arquivo antigo separado. A população existente é preservada. O formato v3 não é compatível com as versões anteriores.
 
 ## v0.4.1 — domínio territorial
 
@@ -39,16 +61,16 @@ Estas imagens mostram a arte e os locais produzidos pelo código. São prévias 
 ### Controles
 
 - **Fundar reino:** defina nome, população, governo, economia, ideologia, fé oficial, política religiosa e orientação militar; escolha terra habitável livre.
-- **Novo mundo:** comece com um mapa procedural vazio (salve antes).
+- **Novo mundo:** escolha um mapa vazio, a demonstração ou o cenário Cinco reinos em disputa (salve antes).
 - **Mapa:** roda do mouse ou +/− para zoom, botão direito ou médio para arrastar. Povoado aproxima a capital; o botão de porcentagem retorna à vista geral. Clique no território ou no nome da capital para selecionar um reino. Com bastante zoom, clique em um habitante; Ctrl+clique em uma cidade e Shift+clique em uma instalação (ex.: lavoura), evitando que um personagem sobre ela receba o clique. Clique em um exército para investigar. O minimapa permite centralizar outra região. Use Ampliar mapa para ocultar/restaurar os painéis.
 - **Camadas:** política, terreno, religião, ideologia e estabilidade; os botões Pessoas e Nomes permitem ocultar habitantes e rótulos. Passe o cursor sobre o mapa para ver as informações da camada ativa.
-- **Reino:** inspecione recursos, estabilidade, liderança, políticas e exércitos. Assuma o governo para editar tributo e prioridades ou volte a observador.
+- **Reino:** inspecione recursos, estabilidade, liderança, políticas e exércitos. Assuma o governo para editar tributo, recrutamento e prioridades ou volte a observador; no modo observador, Intervir oferece poderes adicionais.
 - **Pessoas:** procure cidadãos pelo nome, localize-os no mapa, veja profissão, idade, personalidade, crença, humor, fome, lealdade, clã, família, relações e localização.
 - **Cidades:** acompanhe produção, população, edifícios, a infraestrutura e a situação local. Selecione uma lavoura, moradia ou outra instalação no mapa para ver quem trabalha ou reside nela.
 - **Sociedade:** veja clãs, facções, religião, ideologia e risco de instabilidade. É possível provocar uma revolta como observador.
 - **Diplomacia:** selecione outro reino para investigar suas relações, comércio, aliança, guerra ou trégua. A guerra requer fronteira terrestre.
 - **Crônica:** eventos com causas, consequências e filtros. Clique em Investigar para abrir um habitante relacionado ou o reino correspondente. Recolha a crônica para ganhar espaço no mapa.
-- **Salvar/Carregar:** arquivo local do mundo, independente do repositório. A v0.4 preserva a leitura dos saves v0.2/v0.3 e cria o plano dos povoados na primeira leitura. Salvamentos antigos mantêm a população já existente; para sentir a nova escala desde o início, abra o mundo de demonstração sem carregar o save antigo, ou crie um novo mundo. Saves v0.1 não são sobrescritos nem migrados automaticamente.
+- **Salvar/Carregar:** arquivo local do mundo, independente do repositório. A v0.5 lê saves v2/v3 e escreve o v3 em arquivo separado. Salvamentos antigos mantêm a população já existente; para sentir a nova escala desde o início, abra o mundo de demonstração sem carregar o save antigo, ou crie um novo mundo. Saves v0.1 não são sobrescritos nem migrados automaticamente.
 
 ## O que foi implementado
 
@@ -63,12 +85,14 @@ Estas imagens mostram a arte e os locais produzidos pelo código. São prévias 
 
 ## Ainda é um protótipo
 
-A versão implementa a primeira iteração de todos os sistemas acima. Os locais de residência e trabalho e os trajetos por território são calculados no plano do povoado, mas a rotina visual é uma representação contínua do mês, não uma simulação de cada dia em tempo real. Não há colisão física entre todos os agentes e edifícios; em locais extremamente congestionados, parte dos cidadãos e das construções sem espaço não é desenhada. A população real permanece intacta. As batalhas ocorrem em nível de exércitos, não com combate tático de cada indivíduo; não há guerra naval. A aparência, economia, diplomacia, IA e frequência das revoltas precisam de refinamento e balanceamento. As ideologias e religiões são modelos ficcionais simplificados, não simulações históricas ou científicas. Há limites de população para proteger o desempenho. O jogo não exige internet ou IA externa para rodar.
+Esta versão já oferece uma partida autônoma, mas ainda está em fase de testes e balanceamento. As economias não simulam propriedade individual de cada empresa; o modelo político não pretende reproduzir sistemas reais de forma integral. Não há regência, munições ou logística individual. Os locais de residência e trabalho e os trajetos por território são calculados no plano do povoado, mas a rotina visual é uma representação contínua do mês, não uma simulação de cada dia em tempo real. Não há colisão física entre todos os agentes e edifícios; em locais extremamente congestionados, parte dos cidadãos e das construções sem espaço não é desenhada. A população real permanece intacta. As batalhas ocorrem em nível de exércitos, não com combate tático de cada indivíduo; não há guerra naval. A aparência, economia, diplomacia, IA e frequência das revoltas precisam de refinamento e balanceamento. As ideologias e religiões são modelos ficcionais simplificados, não simulações históricas ou científicas. Há limites de população para proteger o desempenho. O jogo não exige internet ou IA externa para rodar.
 
 ## Arquitetura e testes
 
 - `scripts/society_rules.gd`: parâmetros e regras.
 - `scripts/world_sim.gd`: simulação independente da interface.
+- `scripts/civilization_politics.gd`: eleições, sucessão, reformas e golpes.
+- `scripts/civilization_military.gd`: estoque, fabricação, equipamento, força militar e funções dos soldados.
 - `scripts/settlement_layout.gd`: divisão do território, locais reais, persistência dos edifícios, estrada, residências e emprego.
 - `scripts/world_art.gd`: pixel art procedural original, determinística.
 - `scripts/world_map.gd`: desenho original do mapa, visualização e seleção.
@@ -76,6 +100,7 @@ A versão implementa a primeira iteração de todos os sistemas acima. Os locais
 - `tests/test_sim.gd`: simulação de dez anos, integridade da população e territórios, famílias, construções, diplomacia, guerra civil, batalhas, anexação, salvamento e continuação determinística.
 - `tests/test_ui.gd`: teste headless de layout em múltiplas resoluções, painéis, governo, zoom, seleção por clique, busca, inspeção, fundação e crônica.
 - `tests/test_art.gd`: teste headless das texturas, determinismo, animação e estações.
+- `tests/test_civilizations.gd`: testes de sistemas políticos, economia e comércio, arsenal, mobilização, treinamento, rendição, intervenções, migração de save e simulação de 20–25 anos em várias seeds.
 - `tests/test_village.gd`: locais e trajetos válidos, estabilidade das construções, população moderada, salvamento e caso de 564 moradores.
 - `tests/test_ui.gd` também verifica o limite visual de densidade em um mundo legado muito apertado.
 - `assets/fonts/`: fonte Fraunces sob SIL Open Font License, licença incluída.
@@ -88,6 +113,7 @@ godot --headless --path . --script tests/test_sim.gd
 godot --headless --path . --script tests/test_ui.gd
 godot --headless --path . --script tests/test_art.gd
 godot --headless --path . --script tests/test_village.gd
+godot --headless --path . --script tests/test_civilizations.gd
 ```
 
 A validação visual das texturas e sprites é feita separadamente; o layout e as interações são validados em testes automatizados headless. A aparência final na GPU e no Windows deve ser conferida ao jogar.

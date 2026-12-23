@@ -1,22 +1,31 @@
 class_name SocietyRules
 extends RefCounted
 ## Regras parametrizadas, fictícias e deliberadamente simplificadas.
-const JOBS := ["Agricultor", "Lenhador", "Mineiro", "Construtor", "Comerciante", "Sacerdote", "Soldado", "Artesão"]
+const JOBS := ["Agricultor", "Lenhador", "Mineiro", "Construtor", "Comerciante", "Sacerdote", "Soldado", "Artesão", "Ferreiro"]
 const TRAITS := ["Ambicioso", "Leal", "Piedoso", "Prudente", "Impulsivo", "Generoso", "Independente", "Sociável"]
 const NAMES := ["Ari","Lia","Tomás","Inês","Dário","Mila","Nuno","Eva","Rui","Clara","Artur","Helena","Teo","Sara","Ivo","Luna","Elian","Amara","Davi","Joana","Rafael","Elisa","Gael","Aurora"]
 const CLAN_NAMES := ["Vale","Fonte","Pedra","Luar","Bosque","Rio","Monte","Sol","Campo","Mar","Aurora","Vento"]
-const BUILDINGS := ["Moradias","Campos","Serraria","Mina","Oficina","Mercado","Templo","Quartel","Muralhas"]
+const BUILDINGS := ["Moradias","Campos","Serraria","Mina","Oficina","Mercado","Templo","Quartel","Muralhas","Ferraria"]
 const RELIGIOUS_POLICIES := ["Liberdade de culto","Religião oficial","Culto obrigatório"]
-const BUDGETS := ["Equilibrada","Alimentos","Infraestrutura","Defesa","Assistência","Domínio territorial"]
+const BUDGETS := ["Equilibrada","Alimentos","Infraestrutura","Defesa","Assistência","Domínio territorial","Economia"]
 const TERRITORIAL_PRIORITY := "Domínio territorial"
+const RECRUITMENT:=["Voluntário","Obrigatório"]
+const ECONOMIES:=["Capitalismo","Comunismo","Economia mista","Feudalismo","Cooperativa"]
 const DIPLO := ["Neutro","Comércio","Aliança","Guerra","Trégua"]
-static func economy_model(model: String) -> Dictionary:
+static func economy_name(model:String)->String:
 	match model:
-		"Mercado privado": return {"private":0.85,"redistribution":0.12,"trade":1.13,"planning":0.88}
-		"Planejada coletiva": return {"private":0.06,"redistribution":0.83,"trade":0.72,"planning":1.10}
-		"Feudal": return {"private":0.76,"redistribution":0.10,"trade":0.80,"planning":0.90}
-		"Cooperativa": return {"private":0.42,"redistribution":0.70,"trade":0.96,"planning":1.06}
-		_: return {"private":0.58,"redistribution":0.45,"trade":1.0,"planning":1.0}
+		"Mercado privado":return "Capitalismo"
+		"Planejada coletiva":return "Comunismo"
+		"Mista":return "Economia mista"
+		"Feudal":return "Feudalismo"
+		_:return model if model in ECONOMIES else "Economia mista"
+static func economy_model(model: String) -> Dictionary:
+	match economy_name(model):
+		"Capitalismo": return {"private":0.85,"redistribution":0.12,"trade":1.28,"planning":0.96,"wage":1.20,"inequality":1.0}
+		"Comunismo": return {"private":0.06,"redistribution":0.83,"trade":0.78,"planning":1.10,"wage":.82,"inequality":.12}
+		"Feudalismo": return {"private":0.76,"redistribution":0.10,"trade":0.80,"planning":0.90,"wage":.85,"inequality":1.24}
+		"Cooperativa": return {"private":0.42,"redistribution":0.70,"trade":0.96,"planning":1.06,"wage":.96,"inequality":.34}
+		_: return {"private":0.58,"redistribution":0.45,"trade":1.0,"planning":1.0,"wage":1.0,"inequality":.57}
 static func political_model(r: Dictionary) -> Dictionary:
 	var central := 0.35
 	var rights := 0.70
@@ -31,6 +40,7 @@ static func political_model(r: Dictionary) -> Dictionary:
 	match r.ideology:
 		"Liberalismo": rights+=0.12; central-=0.10
 		"Socialismo": central+=0.06
+		"Comunismo": central+=0.09
 		"Nacionalismo": central+=0.08; military+=0.06
 		"Autoritarismo": central+=0.18; rights-=0.18
 		"Fascismo": central+=0.24; rights-=0.35; military+=0.14

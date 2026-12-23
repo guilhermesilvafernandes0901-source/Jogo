@@ -155,6 +155,40 @@ func run()->void:
 		root.size=resolution
 		for i in range(3):await process_frame
 		check(inside(game,game.inspector_panel) and inside(game,game.map),"layout "+str(resolution))
+	# Observer dialog invokes the real simulation actions.
+	game.select_realm(game.sim.realms.keys()[0]);await process_frame
+	game.open_intervention();await process_frame
+	check(game.intervention_dialog.visible and not game.intervention_button.disabled,"painel de intervenção")
+	var gold:float=game.sim.realms[game.selected].gold
+	game.intervention_action.select(0);game.intervention_resource.select(game.sim.RESOURCES.find("gold"));game.intervention_amount.value=50
+	game.intervention_dialog.confirmed.emit();game.intervention_dialog.hide()
+	await process_frame
+	check(game.sim.realms[game.selected].gold==gold+50,"doação aplicada pela interface")
+	game.open_intervention();await process_frame
+	game.intervention_action.select(4);game.intervention_dialog.confirmed.emit();game.intervention_dialog.hide()
+	await process_frame
+	check(game.map.granting and game.map.founding,"modo de anexar terra livre")
+	var frontier:Array=game.sim.free_frontier(game.selected)
+	if not frontier.is_empty():
+		var t:int=frontier[0];game.found(game.sim.pos(t))
+		check(game.sim.owners[t]==game.selected,"região criada pelo controle")
+	game.cancel_button.pressed.emit();await process_frame
+	check(not game.map.granting and not game.map.founding,"cancelar expansão manual")
+	game.start_world(2);await process_frame
+	check(game.sim.realms.size()==5 and game.sim.live_count()==94,"cenário de cinco reinos em disputa")
+	# Exercise the detailed and strategic army renderers with a real mobilized roster.
+	game.sim.generate(60);game.sim.terrain.fill(1)
+	var war_a:int=game.sim.create_realm(Vector2i(30,20),{"name":"Norte","population":32,"government":"Governo militar","stance":"Militarista","recruitment":"Obrigatório"})
+	var war_b:int=game.sim.create_realm(Vector2i(33,20),{"name":"Sul","population":28})
+	check(game.sim.declare_war(war_a,war_b,"Teste visual"),"guerra criada para teste visual")
+	game.select_realm(war_a);game.map.zoom=15.0;game.map.center_at(game.sim.realms[war_a].capital);game.refresh()
+	for i in range(4):await process_frame
+	check(not game.map.hit_armies.is_empty(),"formações militares visíveis no zoom")
+	if not game.map.hit_armies.is_empty():
+		click_map(game,game.map.hit_armies.values()[0]);await process_frame
+		check(game.army_id>0 and game.sim.armies.has(game.army_id),"exército selecionável")
+	game.map.reset_camera();await process_frame
+	check(not game.map.hit_armies.is_empty(),"exército visível no mapa estratégico")
 	# Empty worlds still render and show the correct empty metrics.
 	game.sim.generate(93);game.selected=0;game.refresh()
 	await process_frame
